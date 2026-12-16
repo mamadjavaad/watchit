@@ -1,0 +1,779 @@
+//go:build windows
+
+package player
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"watchit/internal/scraper"
+)
+
+// State represents the playback lifecycle.
+type State int
+
+const (
+	StateIdle State = iota
+	StateLoading
+	StatePlaying
+	StatePaused
+	StateError
+	StateEnded
+)
+
+// Snapshot is a lightweight immutable copy of player state for UI rendering.
+type Snapshot struct {
+	State       State
+	Title       string
+	URL         string
+	Position    float64
+	Duration    float64
+	Volume      float32
+	Muted       bool
+	Speed       float64
+	AudioTracks []Track
+	AudioIndex  int
+	VideoWidth  int
+	VideoHeight int
+	ErrorMsg    string
+	GlowR       float32
+	GlowG       float32
+	GlowB       float32
+}
+
+// Player streams video + audio using a single ffmpeg subprocess and WinMM waveOut.
+type Player struct {
+	ffmpegPath  string
+	ffprobePath string
+	onFrame     func(w, h int, bgra []byte)
+	onState     func()
+
+	mu           sync.Mutex
+	state        State
+	title        string
+	mediaURL     string
+	info         *MediaInfo
+	position     float64
+	seekBase     float64
+	volume       float32
+	muted        bool
+	speed        float64
+	audioIndex   int
+	maxWidth     int
+	errorMsg     string
+	glowR        float32
+	glowG        float32
+	glowB        float32
+	sessionGen   uint64
+	cancelStream context.CancelFunc
+	streamDone   chan struct{}
+	pausedCond   *sync.Cond
+	waveOut      *WaveOut
+
+	// Double-buffered BGRA frames to eliminate per-frame allocations.
+	frameMu   sync.Mutex
+	frontBuf  []byte
+	backBuf   []byte
+	frameW    int
+	frameH    int
+	frameSeq  uint64
+	lastSentQ uint64
+}
+
+// New creates a new Player. onFrame is called when a decoded BGRA frame is ready.
+func New(onFrame func(w, h int, bgra []byte), onState func()) *Player {
+	ff, fp, err := FindFFmpeg()
+	p := &Player{
+		ffmpegPath:  ff,
+		ffprobePath: fp,
+		onFrame:     onFrame,
+		onState:     onState,
+		volume:      0.85,
+		speed:       1.0,
+		maxWidth:    1280,
+		glowR:       0.59,
+		glowG:       0.95,
+		glowB:       0.03,
+	}
+	p.pausedCond = sync.NewCond(&p.mu)
+	if err != nil {
+		p.state = StateError
+		p.errorMsg = err.Error()
+	}
+	return p
+}
+
+// SetMaxWidth updates target decode width cap (e.g. 1280 windowed, 1920 fullscreen).
+func (p *Player) SetMaxWidth(w int) {
+	p.mu.Lock()
+	if w < 640 {
+		w = 640
+	}
+	p.maxWidth = w
+	p.mu.Unlock()
+}
+
+// Snapshot returns a thread-safe snapshot of current playback state.
+func (p *Player) Snapshot() Snapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var dur float64
+	var tracks []Track
+	if p.info != nil {
+		dur = p.info.Duration
+		tracks = append([]Track(nil), p.info.AudioTracks...)
+	}
+	return Snapshot{
+		State:       p.state,
+		Title:       p.title,
+		URL:         p.mediaURL,
+		Position:    p.position,
+		Duration:    dur,
+		Volume:      p.volume,
+		Muted:       p.muted,
+		Speed:       p.speed,
+		AudioTracks: tracks,
+		AudioIndex:  p.audioIndex,
+		VideoWidth:  p.frameW,
+		VideoHeight: p.frameH,
+		ErrorMsg:    p.errorMsg,
+		GlowR:       p.glowR,
+		GlowG:       p.glowG,
+		GlowB:       p.glowB,
+	}
+}
+
+// CopyLatestFrame copies the latest frame if its sequence exceeds lastSeq.
+func (p *Player) CopyLatestFrame(lastSeq uint64, dst []byte) (seq uint64, w, h int, out []byte, updated bool) {
+	p.frameMu.Lock()
+	defer p.frameMu.Unlock()
+	if p.frameSeq == 0 || p.frameSeq == lastSeq || len(p.frontBuf) == 0 {
+		return p.frameSeq, p.frameW, p.frameH, dst, false
+	}
+	if cap(dst) < len(p.frontBuf) {
+		dst = make([]byte, len(p.frontBuf))
+	} else {
+		dst = dst[:len(p.frontBuf)]
+	}
+	copy(dst, p.frontBuf)
+	return p.frameSeq, p.frameW, p.frameH, dst, true
+}
+
+// Open probes mediaURL and starts playback from the beginning.
+func (p *Player) Open(mediaURL, title string) {
+	p.Stop()
+
+	p.mu.Lock()
+	if p.ffmpegPath == "" || p.ffprobePath == "" {
+		ff, fp, err := FindFFmpeg()
+		if err != nil {
+			p.state = StateError
+			p.errorMsg = err.Error()
+			p.mu.Unlock()
+			p.notifyState()
+			return
+		}
+		p.ffmpegPath, p.ffprobePath = ff, fp
+	}
+
+	p.sessionGen++
+	gen := p.sessionGen
+	p.title = title
+	p.mediaURL = mediaURL
+	p.position = 0
+	p.seekBase = 0
+	p.audioIndex = 0
+	p.info = nil
+	p.errorMsg = ""
+	p.state = StateLoading
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancelStream = cancel
+	done := make(chan struct{})
+	p.streamDone = done
+	p.mu.Unlock()
+	p.notifyState()
+
+	go func() {
+		defer close(done)
+		probeCtx, probeCancel := context.WithTimeout(ctx, 20*time.Second)
+		info, err := Probe(probeCtx, p.ffprobePath, mediaURL)
+		probeCancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			p.mu.Lock()
+			if p.sessionGen == gen {
+				p.state = StateError
+				p.errorMsg = err.Error()
+			}
+			p.mu.Unlock()
+			p.notifyState()
+			return
+		}
+
+		p.mu.Lock()
+		if p.sessionGen != gen {
+			p.mu.Unlock()
+			return
+		}
+		p.info = info
+		p.mu.Unlock()
+
+		p.runStream(ctx, gen, 0)
+	}()
+}
+
+// Stop halts decoding and audio output cleanly.
+func (p *Player) Stop() {
+	p.mu.Lock()
+	p.sessionGen++
+	cancel := p.cancelStream
+	p.cancelStream = nil
+	done := p.streamDone
+	p.streamDone = nil
+	if p.state == StatePaused {
+		p.state = StateIdle
+	}
+	p.pausedCond.Broadcast()
+	wo := p.waveOut
+	p.waveOut = nil
+	p.state = StateIdle
+	p.position = 0
+	p.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if wo != nil {
+		wo.Close()
+	}
+	if done != nil {
+		<-done
+	}
+
+	p.frameMu.Lock()
+	p.frontBuf = p.frontBuf[:0]
+	p.frameW = 0
+	p.frameH = 0
+	p.frameSeq = 0
+	p.frameMu.Unlock()
+}
+
+// TogglePause switches between Playing and Paused.
+func (p *Player) TogglePause() {
+	p.mu.Lock()
+	switch p.state {
+	case StatePlaying:
+		p.state = StatePaused
+		if p.waveOut != nil {
+			p.waveOut.Pause()
+		}
+	case StatePaused:
+		p.state = StatePlaying
+		if p.waveOut != nil {
+			p.waveOut.Resume()
+		}
+		p.pausedCond.Broadcast()
+	case StateEnded:
+		url := p.mediaURL
+		title := p.title
+		p.mu.Unlock()
+		if url != "" {
+			p.Open(url, title)
+		}
+		return
+	}
+	p.mu.Unlock()
+	p.notifyState()
+}
+
+// Seek seeks to an absolute timestamp in seconds.
+func (p *Player) Seek(sec float64) {
+	p.restartAt(sec, nil, nil)
+}
+
+// SeekRelative seeks forward or backward by delta seconds.
+func (p *Player) SeekRelative(delta float64) {
+	p.mu.Lock()
+	target := p.position + delta
+	p.mu.Unlock()
+	p.Seek(target)
+}
+
+// SetAudioTrack switches active audio stream and seeks seamlessly to current position.
+func (p *Player) SetAudioTrack(relIdx int) {
+	p.mu.Lock()
+	pos := p.position
+	p.mu.Unlock()
+	p.restartAt(pos, &relIdx, nil)
+}
+
+// SetSpeed changes playback speed (0.75 .. 2.0) and restarts stream from current position.
+func (p *Player) SetSpeed(speed float64) {
+	if speed < 0.5 {
+		speed = 0.5
+	} else if speed > 2.0 {
+		speed = 2.0
+	}
+	p.mu.Lock()
+	pos := p.position
+	p.mu.Unlock()
+	p.restartAt(pos, nil, &speed)
+}
+
+// SetVolume updates playback volume [0, 1].
+func (p *Player) SetVolume(v float32) {
+	if v < 0 {
+		v = 0
+	} else if v > 1 {
+		v = 1
+	}
+	p.mu.Lock()
+	p.volume = v
+	if v > 0 {
+		p.muted = false
+	}
+	wo := p.waveOut
+	p.mu.Unlock()
+	if wo != nil {
+		wo.SetVolume(v)
+		wo.SetMuted(false)
+	}
+	p.notifyState()
+}
+
+// ToggleMute toggles audio mute.
+func (p *Player) ToggleMute() {
+	p.mu.Lock()
+	p.muted = !p.muted
+	m := p.muted
+	wo := p.waveOut
+	p.mu.Unlock()
+	if wo != nil {
+		wo.SetMuted(m)
+	}
+	p.notifyState()
+}
+
+func (p *Player) restartAt(sec float64, newAudioIdx *int, newSpeed *float64) {
+	p.mu.Lock()
+	if p.info == nil || p.mediaURL == "" {
+		p.mu.Unlock()
+		return
+	}
+	if sec < 0 {
+		sec = 0
+	}
+	if p.info.Duration > 1 && sec > p.info.Duration-0.5 {
+		sec = p.info.Duration - 0.5
+	}
+	if newAudioIdx != nil && *newAudioIdx >= 0 && *newAudioIdx < len(p.info.AudioTracks) {
+		p.audioIndex = *newAudioIdx
+	}
+	if newSpeed != nil {
+		p.speed = *newSpeed
+	}
+
+	p.sessionGen++
+	gen := p.sessionGen
+	oldCancel := p.cancelStream
+	oldDone := p.streamDone
+	oldWO := p.waveOut
+	p.waveOut = nil
+
+	p.state = StateLoading
+	p.position = sec
+	p.seekBase = sec
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancelStream = cancel
+	done := make(chan struct{})
+	p.streamDone = done
+	p.pausedCond.Broadcast()
+	p.mu.Unlock()
+	p.notifyState()
+
+	go func() {
+		if oldCancel != nil {
+			oldCancel()
+		}
+		if oldWO != nil {
+			oldWO.Close()
+		}
+		if oldDone != nil {
+			<-oldDone
+		}
+		if ctx.Err() != nil {
+			close(done)
+			return
+		}
+		defer close(done)
+		p.runStream(ctx, gen, sec)
+	}()
+}
+
+func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
+	p.mu.Lock()
+	if p.sessionGen != gen || p.info == nil {
+		p.mu.Unlock()
+		return
+	}
+	info := p.info
+	mediaURL := p.mediaURL
+	audioIdx := p.audioIndex
+	speed := p.speed
+	maxW := p.maxWidth
+	vol := p.volume
+	muted := p.muted
+	p.mu.Unlock()
+
+	targetW, targetH := computeScaledDims(info.Width, info.Height, maxW)
+	hasAudio := len(info.AudioTracks) > 0
+
+	var ln net.Listener
+	var wo *WaveOut
+	var audioPort int
+	if hasAudio {
+		var err error
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			p.failSession(gen, fmt.Errorf("audio loopback socket: %w", err))
+			return
+		}
+		audioPort = ln.Addr().(*net.TCPAddr).Port
+		wo, err = NewWaveOut()
+		if err != nil {
+			_ = ln.Close()
+			hasAudio = false
+		} else {
+			wo.SetVolume(vol)
+			wo.SetMuted(muted)
+			p.mu.Lock()
+			if p.sessionGen != gen {
+				p.mu.Unlock()
+				wo.Close()
+				_ = ln.Close()
+				return
+			}
+			p.waveOut = wo
+			p.mu.Unlock()
+		}
+	}
+
+	args := []string{
+		"-hide_banner", "-loglevel", "error",
+	}
+	if isHTTPURL(mediaURL) {
+		args = append(args,
+			"-user_agent", scraper.UserAgent,
+			"-reconnect", "1",
+			"-reconnect_streamed", "1",
+			"-reconnect_delay_max", "5",
+		)
+	}
+	args = append(args, "-hwaccel", "auto")
+	if seekSec > 0.05 {
+		args = append(args, "-ss", fmt.Sprintf("%.3f", seekSec))
+	}
+	args = append(args, "-i", mediaURL)
+
+	// Video output to stdout
+	vf := fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", targetW, targetH)
+	if speed != 1.0 {
+		vf += fmt.Sprintf(",setpts=%.4f*PTS", 1.0/speed)
+	}
+	args = append(args,
+		"-map", "0:v:0",
+		"-vf", vf,
+		"-f", "rawvideo",
+		"-pix_fmt", "bgra",
+		"pipe:1",
+	)
+
+	if hasAudio {
+		if audioIdx >= len(info.AudioTracks) {
+			audioIdx = 0
+		}
+		args = append(args,
+			"-map", fmt.Sprintf("0:a:%d", audioIdx),
+		)
+		if speed != 1.0 {
+			args = append(args, "-af", fmt.Sprintf("atempo=%.3f", speed))
+		}
+		args = append(args,
+			"-f", "s16le",
+			"-ar", "48000",
+			"-ac", "2",
+			fmt.Sprintf("tcp://127.0.0.1:%d", audioPort),
+		)
+	}
+
+	cmd := exec.CommandContext(ctx, p.ffmpegPath, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		if wo != nil {
+			wo.Close()
+		}
+		if ln != nil {
+			_ = ln.Close()
+		}
+		p.failSession(gen, err)
+		return
+	}
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		if wo != nil {
+			wo.Close()
+		}
+		if ln != nil {
+			_ = ln.Close()
+		}
+		p.failSession(gen, err)
+		return
+	}
+
+	// Ensure listener closes when context cancels so Accept never hangs.
+	go func() {
+		<-ctx.Done()
+		if ln != nil {
+			_ = ln.Close()
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}()
+
+	var audioWG sync.WaitGroup
+	if hasAudio && ln != nil && wo != nil {
+		audioWG.Add(1)
+		go func() {
+			defer audioWG.Done()
+			conn, accErr := ln.Accept()
+			_ = ln.Close()
+			if accErr != nil {
+				return
+			}
+			defer conn.Close()
+
+			buf := make([]byte, ringBufBytes)
+			for ctx.Err() == nil {
+				n, rErr := io.ReadFull(conn, buf)
+				if n > 0 {
+					_ = wo.Write(buf[:n])
+				}
+				if rErr != nil {
+					break
+				}
+			}
+		}()
+	}
+
+	frameBytes := targetW * targetH * 4
+	p.frameMu.Lock()
+	if cap(p.backBuf) < frameBytes {
+		p.backBuf = make([]byte, frameBytes)
+	} else {
+		p.backBuf = p.backBuf[:frameBytes]
+	}
+	p.frameMu.Unlock()
+
+	fps := info.FPS
+	if fps <= 1 {
+		fps = 24
+	}
+
+	frameIdx := 0
+	firstFrame := false
+	wallStart := time.Now()
+	var pausedDur time.Duration
+
+	for ctx.Err() == nil {
+		p.mu.Lock()
+		for p.state == StatePaused && ctx.Err() == nil && p.sessionGen == gen {
+			pauseBegin := time.Now()
+			p.pausedCond.Wait()
+			pausedDur += time.Since(pauseBegin)
+		}
+		if ctx.Err() != nil || p.sessionGen != gen {
+			p.mu.Unlock()
+			break
+		}
+		p.mu.Unlock()
+
+		p.frameMu.Lock()
+		if cap(p.backBuf) < frameBytes {
+			p.backBuf = make([]byte, frameBytes)
+		}
+		readBuf := p.backBuf[:frameBytes]
+		p.frameMu.Unlock()
+
+		_, rErr := io.ReadFull(stdout, readBuf)
+		if rErr != nil {
+			break
+		}
+
+		if !firstFrame {
+			firstFrame = true
+			wallStart = time.Now()
+			pausedDur = 0
+			p.mu.Lock()
+			if p.sessionGen == gen && p.state == StateLoading {
+				p.state = StatePlaying
+			}
+			p.mu.Unlock()
+			p.notifyState()
+		}
+
+		framePTS := seekSec + float64(frameIdx)/fps
+		frameIdx++
+
+		var clockSec float64
+		if hasAudio && wo != nil {
+			clockSec = seekSec + wo.PlayedSeconds()*speed
+		} else {
+			clockSec = seekSec + (time.Since(wallStart)-pausedDur).Seconds()*speed
+		}
+
+		// Sync video frame against audio/wall clock.
+		lead := (framePTS - clockSec) / speed
+		if lead > 0.004 && lead < 0.75 {
+			time.Sleep(time.Duration(lead * float64(time.Second)))
+		} else if lead < -0.12 {
+			// Drop late frame without uploading to GPU to catch up quickly.
+			continue
+		}
+
+		p.mu.Lock()
+		if p.sessionGen == gen {
+			p.position = framePTS
+			if frameIdx%6 == 1 {
+				r, g, b := sampleBorderGlow(readBuf, targetW, targetH)
+				p.glowR = p.glowR*0.85 + r*0.15
+				p.glowG = p.glowG*0.85 + g*0.15
+				p.glowB = p.glowB*0.85 + b*0.15
+			}
+		}
+		p.mu.Unlock()
+
+		// Swap front/back buffers.
+		p.frameMu.Lock()
+		p.frontBuf, p.backBuf = readBuf, p.frontBuf
+		p.frameW = targetW
+		p.frameH = targetH
+		p.frameSeq++
+		p.frameMu.Unlock()
+
+		if p.onFrame != nil {
+			p.onFrame(targetW, targetH, nil)
+		}
+	}
+
+	waitErr := cmd.Wait()
+	if ln != nil {
+		_ = ln.Close()
+	}
+	audioWG.Wait()
+
+	if wo != nil {
+		wo.Close()
+	}
+
+	p.mu.Lock()
+	if p.sessionGen == gen {
+		if p.waveOut == wo {
+			p.waveOut = nil
+		}
+		if ctx.Err() == nil {
+			if !firstFrame && waitErr != nil {
+				msg := strings.TrimSpace(stderrBuf.String())
+				if strings.Contains(msg, "503") {
+					msg = "HTTP 503: Turn off VPN to stream from Iran CDN."
+				} else if msg == "" {
+					msg = waitErr.Error()
+				}
+				p.state = StateError
+				p.errorMsg = msg
+			} else if firstFrame {
+				p.state = StateEnded
+			}
+		}
+	}
+	p.mu.Unlock()
+	p.notifyState()
+}
+
+func (p *Player) failSession(gen uint64, err error) {
+	p.mu.Lock()
+	if p.sessionGen == gen {
+		p.state = StateError
+		p.errorMsg = err.Error()
+	}
+	p.mu.Unlock()
+	p.notifyState()
+}
+
+func (p *Player) notifyState() {
+	if p.onState != nil {
+		p.onState()
+	}
+}
+
+func computeScaledDims(srcW, srcH, maxW int) (int, int) {
+	if srcW <= 0 || srcH <= 0 {
+		return 1280, 720
+	}
+	w, h := srcW, srcH
+	if w > maxW {
+		h = (h * maxW) / w
+		w = maxW
+	}
+	// Ensure even dimensions >= 2
+	w &^= 1
+	h &^= 1
+	if w < 2 {
+		w = 2
+	}
+	if h < 2 {
+		h = 2
+	}
+	return w, h
+}
+
+func sampleBorderGlow(bgra []byte, w, h int) (float32, float32, float32) {
+	if len(bgra) < w*h*4 || w < 16 || h < 16 {
+		return 0.59, 0.95, 0.03
+	}
+	var sumR, sumG, sumB float64
+	count := 0
+	for i := 0; i < 8; i++ {
+		x := (w * (i + 1)) / 9
+		for _, y := range []int{4, h - 5} {
+			off := (y*w + x) * 4
+			sumB += float64(bgra[off])
+			sumG += float64(bgra[off+1])
+			sumR += float64(bgra[off+2])
+			count++
+		}
+	}
+	if count == 0 {
+		return 0.59, 0.95, 0.03
+	}
+	r := float32(sumR / float64(count) / 255.0)
+	g := float32(sumG / float64(count) / 255.0)
+	b := float32(sumB / float64(count) / 255.0)
+	// Lift very dark cinema frames slightly with signature emerald/cyan tint so glow stays visible.
+	if r+g+b < 0.25 {
+		return 0.35, 0.72, 0.45
+	}
+	return r, g, b
+}

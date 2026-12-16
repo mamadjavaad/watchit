@@ -1,0 +1,181 @@
+package scraper
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestParseHome(t *testing.T) {
+	html := `<!DOCTYPE html><html><body>
+	<section id="suggested-movies"><div id="cover-suggested-movies" class="splide"><div class="splide__track"><div class="splide__list">
+		<div class="splide__slide"><div class="cover"><img src="https://intocdn.top/wp-content/uploads/2025/12/hero1.jpg"></div>
+		<div class="container-fluid content"><span>2024</span><a href="https://www.myf2mi.top/series/maxton-hall/" class="stretched-link"><h2>Maxton Hall</h2></a><span><strong>7.5</strong>/10</span></div></div>
+	</div></div></div></section>
+	<section id="carougsel-posts1" class="list-section splide posts-splide">
+		<div class="row mb-4"><div class="col"><p id="carougsel-posts1-title" class="fsz-22 fw-900">فیلم‌های به روز شده</p></div><div class="col-auto"><a href="https://www.myf2mi.top/movies/" class="btn btn-sm btn-outline btn-toPrimary">مشاهده همه</a></div></div>
+		<div class="posts splide__list"><div class="splide__slide"><article class="entry">
+			<figure class="entry-cover"><img src="data:image/svg+xml;base64,AAA" data-splide-lazy="https://intocdn.top/wp-content/uploads/2026/11/3-2-180x280.jpg">
+			<div class="entry-meta"><strong>8.1</strong></div>
+			<div class="entry-icons"><i class="icon bg-primary" title="دوبله فارسی"></i><i class="icon" title="زیرنویس چسبیده"></i></div>
+			<div class="entry-ganers"><a href="/genres/crime/">جنایی</a><a href="/genres/drama/">درام</a></div></figure>
+			<a href="https://www.myf2mi.top/89416/the-only-living-pickpocket/" class="stretched-link"><h2 class="entry-title">The Only Living Pickpocket</h2></a>
+			<p class="text-center text-muted fsz-12 mt-2">دوبله فارسی آپدیت شد</p>
+		</article></div></div>
+	</section></body></html>`
+
+	c := NewClient()
+	home := c.ParseHome(html)
+	if len(home.Hero) != 1 {
+		t.Fatalf("expected 1 hero item, got %d", len(home.Hero))
+	}
+	if home.Hero[0].Title != "Maxton Hall" || home.Hero[0].Rating != "7.5" || home.Hero[0].Year != "2024" {
+		t.Fatalf("unexpected hero item: %+v", home.Hero[0])
+	}
+	if len(home.Sections) != 1 || len(home.Sections[0].Items) != 1 {
+		t.Fatalf("expected 1 section with 1 item, got %+v", home.Sections)
+	}
+	card := home.Sections[0].Items[0]
+	if card.PosterURL != "https://intocdn.top/wp-content/uploads/2026/11/3-2-180x280.jpg" {
+		t.Fatalf("unexpected poster url: %s", card.PosterURL)
+	}
+	if !card.IsDubbed || !card.IsHardsub || card.Type != "movie" || card.Rating != "8.1" {
+		t.Fatalf("unexpected card fields: %+v", card)
+	}
+}
+
+func TestParseSearchJSON(t *testing.T) {
+	raw := `[{"post_id":11991,"title":"The <em>Batman</em>","title_fa":"بتمن","url":"/11991/tt1877830/","image":"/wp-content/uploads/2022/05/batman.jpg","rating":8,"year":"2022","type":"post","meta_data":"فیلم - 2022","is_dubbled":true,"is_hardsub":false}]`
+	c := NewClient()
+	items, err := c.ParseSearchJSON([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseSearchJSON failed: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	it := items[0]
+	if it.Title != "The Batman" || it.URL != "https://www.myf2mi.top/11991/tt1877830/" {
+		t.Fatalf("unexpected search item: %+v", it)
+	}
+	if it.PosterURL != "https://intocdn.top/wp-content/uploads/2022/05/batman.jpg" {
+		t.Fatalf("unexpected resolved poster url: %s", it.PosterURL)
+	}
+	if it.Rating != "8" || !it.IsDubbed || it.Type != "movie" {
+		t.Fatalf("unexpected flags: %+v", it)
+	}
+}
+
+func TestParseMovieAndSeriesDetails(t *testing.T) {
+	movieHTML := `<section id="post-intro"><img src="https://intocdn.top/banner.jpg" class="coverimg">
+		<figure class="entry-poster"><img src="https://intocdn.top/poster.jpg"></figure>
+		<h1 class="entry-title">The Batman 2022</h1>
+		<a href="https://www.imdb.com/title/tt1877830"><strong>7.8</strong>/10</a>
+		<div class="entry-excerpt"><p>داستان فیلم بتمن در شهر گاتهام.</p></div>
+		<div class="entry-genres"><a href="/g/action">اکشن</a><a href="/g/crime">جنایی</a></div>
+		<div>زمان : 176 دقیقه</div><div>رده‌سنی : PG-13</div>
+	</section>
+	<section id="downloads">
+		<div class="download-list dubbled"><p class="title"><span>دوبله فارسی</span></p><ul>
+			<li><span class="text">BluRay 1080p</span><span class="text-muted">انکودر :</span> unknown
+				<a href="https://cdn.example.top/batman.1080p.mkv" download>دانلود مستقیم</a>
+				<a href="https://www.myf2mi.top/11991/?playit=abc" class="require-login">پخش آنلاین</a>
+			</li>
+		</ul></div>
+	</section>`
+
+	c := NewClient()
+	md := c.ParseDetail("https://www.myf2mi.top/11991/tt1877830/", movieHTML)
+	if md.IsSeries || md.Title != "The Batman 2022" || md.Rating != "7.8" || md.BannerURL != "https://intocdn.top/banner.jpg" {
+		t.Fatalf("unexpected movie detail: %+v", md)
+	}
+	if md.Plot != "داستان فیلم بتمن در شهر گاتهام." || len(md.MovieGroups) != 1 || len(md.MovieGroups[0].Items) != 1 {
+		t.Fatalf("unexpected movie plot/groups: %+v", md)
+	}
+	if md.MovieGroups[0].Items[0].URL != "https://cdn.example.top/batman.1080p.mkv" {
+		t.Fatalf("unexpected download url: %s", md.MovieGroups[0].Items[0].URL)
+	}
+
+	modernSeriesHTML := `<section id="post-intro"><h1 class="entry-title">Tulsa King 2022</h1></section>
+	<section id="downloads">
+		<div class="download-season"><button>فصل اول <span class="btn btn-lighten">به اتمام رسیده</span></button>
+			<div class="download-list hardsub"><p class="title"><span>زیرنویس فارسی</span></p><ul><li>
+				<span class="text">WEB-DL 1080p</span><span class="text-muted">انکودر :</span> PSA
+				<div class="series-downloaditems">
+					<a class="require-login" href="https://www.myf2mi.top/series/tulsa-king/?playit=123">play</a>
+					<a href="https://cdn.example.top/Tulsa.S01E01.mkv">قسمت 01</a>
+					<a href="https://cdn.example.top/Tulsa.S01E02.mkv">قسمت 02</a>
+				</div>
+			</li></ul></div>
+		</div>
+	</section>`
+
+	sd := c.ParseDetail("https://www.myf2mi.top/series/tulsa-king/", modernSeriesHTML)
+	if !sd.IsSeries || len(sd.Seasons) != 1 || len(sd.Seasons[0].Groups) != 1 || len(sd.Seasons[0].Groups[0].Items) != 2 {
+		t.Fatalf("unexpected modern series detail: %+v", sd)
+	}
+
+	legacySeriesHTML := `<section id="downloads"></section>
+	<div class="download-season"><button>فصل اول تا پنجم</button><div class="series-downloaditems">
+		<a href="https://cdn.example.top/Series/The.Batman/S01/">دانلود فصل 1</a>
+	</div></div>`
+	ls := c.ParseDetail("https://www.myf2mi.top/series/the-batman/", legacySeriesHTML)
+	if len(ls.Seasons) != 1 || len(ls.Seasons[0].FolderLinks) != 1 || !ls.Seasons[0].FolderLinks[0].IsFolder {
+		t.Fatalf("unexpected legacy series detail: %+v", ls)
+	}
+
+	dirHTML := `<pre><a href="../">../</a>
+	<a href="The.Batman.S01E01.720p.mkv">The.Batman.S01E01.720p.mkv</a>
+	<a href="The.Batman.S01E02.720p.mkv">The.Batman.S01E02.720p.mkv</a></pre>`
+	eps := ParseDirectoryListing("https://cdn.example.top/Series/The.Batman/S01/", dirHTML)
+	if len(eps) != 2 || eps[0].URL != "https://cdn.example.top/Series/The.Batman/S01/The.Batman.S01E01.720p.mkv" {
+		t.Fatalf("unexpected directory listing: %+v", eps)
+	}
+}
+
+func TestLiveSiteSmoke(t *testing.T) {
+	if os.Getenv("WATCHIT_LIVE") != "1" {
+		t.Skip("set WATCHIT_LIVE=1 to run live site smoke test")
+	}
+	c := NewClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	home, err := c.FetchHome(ctx)
+	if err != nil {
+		t.Fatalf("FetchHome failed: %v", err)
+	}
+	if len(home.Hero) == 0 || len(home.Sections) == 0 {
+		t.Fatalf("expected non-empty hero & sections, got hero=%d sections=%d", len(home.Hero), len(home.Sections))
+	}
+	t.Logf("Home: %d hero items, %d sections (first: %q with %d items)", len(home.Hero), len(home.Sections), home.Sections[0].Title, len(home.Sections[0].Items))
+
+	sr, err := c.Search(ctx, "batman")
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	if len(sr) == 0 {
+		t.Fatalf("expected search results for batman")
+	}
+	t.Logf("Search 'batman': %d results (first: %q -> %s)", len(sr), sr[0].Title, sr[0].URL)
+
+	det, err := c.FetchDetail(ctx, "https://www.myf2mi.top/11991/tt1877830/")
+	if err != nil {
+		t.Fatalf("FetchDetail movie failed: %v", err)
+	}
+	if det.BannerURL == "" || det.Plot == "" || len(det.MovieGroups) == 0 {
+		t.Fatalf("missing movie banner/plot/downloads: banner=%q plotLen=%d groups=%d", det.BannerURL, len(det.Plot), len(det.MovieGroups))
+	}
+	t.Logf("Movie detail: %q, rating=%s, %d download groups", det.Title, det.Rating, len(det.MovieGroups))
+
+	ser, err := c.FetchDetail(ctx, "https://www.myf2mi.top/series/tulsa-king/")
+	if err != nil {
+		t.Fatalf("FetchDetail series failed: %v", err)
+	}
+	if !ser.IsSeries || len(ser.Seasons) == 0 {
+		t.Fatalf("missing series seasons: isSeries=%v seasons=%d", ser.IsSeries, len(ser.Seasons))
+	}
+	t.Logf("Series detail: %q, %d seasons", ser.Title, len(ser.Seasons))
+}
+

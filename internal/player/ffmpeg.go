@@ -1,0 +1,200 @@
+//go:build windows
+
+package player
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"watchit/internal/scraper"
+)
+
+// Track describes an audio or subtitle stream discovered by ffprobe.
+type Track struct {
+	StreamIndex   int
+	RelativeIndex int
+	Codec         string
+	Language      string
+	Title         string
+}
+
+// MediaInfo describes probed media properties.
+type MediaInfo struct {
+	Duration    float64
+	Width       int
+	Height      int
+	FPS         float64
+	AudioTracks []Track
+	SubTracks   []Track
+}
+
+// FindFFmpeg locates ffmpeg.exe and ffprobe.exe on the system.
+func FindFFmpeg() (ffmpegPath, ffprobePath string, err error) {
+	var searchDirs []string
+	if exe, exeErr := os.Executable(); exeErr == nil {
+		searchDirs = append(searchDirs, filepath.Dir(exe))
+	}
+	if wd, wdErr := os.Getwd(); wdErr == nil {
+		searchDirs = append(searchDirs, wd, filepath.Join(wd, "bin"))
+	}
+	searchDirs = append(searchDirs,
+		`D:\MC INSTALL\ffmpeg-9.0-essentials_build\bin`,
+		`C:\ffmpeg\bin`,
+		`C:\Program Files\ffmpeg\bin`,
+	)
+
+	for _, dir := range searchDirs {
+		ff := filepath.Join(dir, "ffmpeg.exe")
+		fp := filepath.Join(dir, "ffprobe.exe")
+		if fileExists(ff) && fileExists(fp) {
+			return ff, fp, nil
+		}
+	}
+
+	if ff, ffErr := exec.LookPath("ffmpeg.exe"); ffErr == nil {
+		if fp, fpErr := exec.LookPath("ffprobe.exe"); fpErr == nil {
+			return ff, fp, nil
+		}
+	}
+
+	return "", "", fmt.Errorf("ffmpeg.exe and ffprobe.exe were not found in PATH or standard folders")
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+type ffprobeOutput struct {
+	Format struct {
+		Duration string `json:"duration"`
+	} `json:"format"`
+	Streams []struct {
+		Index        int               `json:"index"`
+		CodecType    string            `json:"codec_type"`
+		CodecName    string            `json:"codec_name"`
+		Width        int               `json:"width"`
+		Height       int               `json:"height"`
+		AvgFrameRate string            `json:"avg_frame_rate"`
+		RFrameRate   string            `json:"r_frame_rate"`
+		Tags         map[string]string `json:"tags"`
+	} `json:"streams"`
+}
+
+// Probe inspects stream metadata, duration, FPS, and audio/subtitle tracks via ffprobe.
+func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error) {
+	args := []string{
+		"-v", "error",
+		"-print_format", "json",
+		"-show_format",
+		"-show_streams",
+	}
+	if isHTTPURL(mediaURL) {
+		args = append(args, "-user_agent", scraper.UserAgent)
+	}
+	args = append(args, mediaURL)
+
+	cmd := exec.CommandContext(ctx, ffprobePath, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if strings.Contains(msg, "503") || strings.Contains(msg, "Server returned 5XX") {
+			return nil, fmt.Errorf("HTTP 503 from media server — turn off VPN to stream from Iran CDN (%s)", msg)
+		}
+		if msg != "" {
+			return nil, fmt.Errorf("ffprobe failed: %s", msg)
+		}
+		return nil, fmt.Errorf("ffprobe failed: %w", err)
+	}
+
+	var parsed ffprobeOutput
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		return nil, fmt.Errorf("decode ffprobe json: %w", err)
+	}
+
+	info := &MediaInfo{FPS: 24.0}
+	if d, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && d > 0 {
+		info.Duration = d
+	}
+
+	audioIdx := 0
+	subIdx := 0
+	for _, s := range parsed.Streams {
+		switch s.CodecType {
+		case "video":
+			if info.Width == 0 && s.Width > 0 && s.Height > 0 {
+				info.Width = s.Width
+				info.Height = s.Height
+				if fps := parseFrameRate(s.AvgFrameRate); fps > 1 && fps <= 120 {
+					info.FPS = fps
+				} else if fps := parseFrameRate(s.RFrameRate); fps > 1 && fps <= 120 {
+					info.FPS = fps
+				}
+			}
+		case "audio":
+			lang := s.Tags["language"]
+			if lang == "" {
+				lang = s.Tags["LANGUAGE"]
+			}
+			title := s.Tags["title"]
+			if title == "" {
+				title = s.Tags["TITLE"]
+			}
+			info.AudioTracks = append(info.AudioTracks, Track{
+				StreamIndex:   s.Index,
+				RelativeIndex: audioIdx,
+				Codec:         s.CodecName,
+				Language:      lang,
+				Title:         title,
+			})
+			audioIdx++
+		case "subtitle":
+			info.SubTracks = append(info.SubTracks, Track{
+				StreamIndex:   s.Index,
+				RelativeIndex: subIdx,
+				Codec:         s.CodecName,
+				Language:      s.Tags["language"],
+				Title:         s.Tags["title"],
+			})
+			subIdx++
+		}
+	}
+
+	if info.Width == 0 || info.Height == 0 {
+		return nil, fmt.Errorf("no video stream found in %s", mediaURL)
+	}
+	return info, nil
+}
+
+func parseFrameRate(expr string) float64 {
+	if expr == "" || expr == "0/0" {
+		return 0
+	}
+	parts := strings.Split(expr, "/")
+	if len(parts) == 1 {
+		v, _ := strconv.ParseFloat(parts[0], 64)
+		return v
+	}
+	num, err1 := strconv.ParseFloat(parts[0], 64)
+	den, err2 := strconv.ParseFloat(parts[1], 64)
+	if err1 != nil || err2 != nil || den == 0 {
+		return 0
+	}
+	return num / den
+}
+
+func isHTTPURL(u string) bool {
+	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
+}

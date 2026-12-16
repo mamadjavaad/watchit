@@ -1,0 +1,5 @@
+# Binaries and build artifacts
+watchit.exe
+*.exe
+*.log
+*.tmp
