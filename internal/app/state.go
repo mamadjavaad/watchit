@@ -119,6 +119,7 @@ type App struct {
 	volBarRect      winui.Rect
 	draggingSeek    bool
 	draggingVol     bool
+	trackMenuOpen   bool
 	osdVisibleUntil time.Time
 
 	// Toast
@@ -371,6 +372,7 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 	}
 	a.view = ViewPlayer
 	a.settingsOpen = false
+	a.trackMenuOpen = false
 	a.playlist = items
 	a.playlistIdx = idx
 	a.lastVideoSeq = 0
@@ -403,6 +405,7 @@ func (a *App) pushHistory() {
 
 func (a *App) goBack() {
 	if a.view == ViewPlayer {
+		a.trackMenuOpen = false
 		if winui.IsFullscreen() {
 			winui.ToggleFullscreen()
 		}
@@ -585,12 +588,6 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 
 	winui.Clear(ColBg)
 
-	if a.view != ViewPlayer {
-		// Subtle ambient accent atmosphere
-		a.drawScaledGlow(float32(width)*0.18, 120, 480, 260, a.theme.Preset.Glow, 0.06)
-		a.drawScaledGlow(float32(width)*0.84, 220, 480, 280, a.theme.Preset.Secondary, 0.05)
-	}
-
 	switch a.view {
 	case ViewHome:
 		a.renderHome()
@@ -621,7 +618,7 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 		a.drawScaledGlow(tr.X+tr.W*0.5, tr.Y+tr.H*0.5, tr.W*0.6, 36, a.theme.Preset.Glow, 0.25)
 		winui.FillRoundedRect(tr, 19, ColDrawer)
 		winui.StrokeRoundedRect(tr, 19, 1.2, a.theme.Preset.Accent.WithAlpha(0.85))
-		winui.DrawText(a.toastMsg, tr, 13, 600, ColText, winui.AlignCenter, false, true)
+		winui.DrawText(a.toastMsg, tr, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 	}
 
 	a.updateHoverAt(a.pointerX, a.pointerY)
@@ -727,7 +724,12 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	if a.view == ViewPlayer {
-		a.player.TogglePause()
+		if a.trackMenuOpen {
+			a.trackMenuOpen = false
+		} else {
+			a.player.TogglePause()
+		}
+		winui.RequestRedraw()
 	}
 }
 
@@ -791,7 +793,9 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		case 'F', 'f', winui.VKF11:
 			winui.ToggleFullscreen()
 		case winui.VKEscape:
-			if winui.IsFullscreen() {
+			if a.trackMenuOpen {
+				a.trackMenuOpen = false
+			} else if winui.IsFullscreen() {
 				winui.ToggleFullscreen()
 			} else {
 				a.goBack()

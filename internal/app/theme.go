@@ -8,20 +8,21 @@ import (
 )
 
 var (
-	ColBg           = winui.RGBA(10, 11, 15, 1.0)  // OLED Cinema Obsidian
-	ColBgHeader     = winui.RGBA(10, 11, 16, 0.90) // Floating Fluent Acrylic
-	ColSurface      = winui.RGBA(18, 20, 28, 0.88)
-	ColSurfaceHover = winui.RGBA(28, 31, 43, 0.96)
-	ColDrawer       = winui.RGBA(14, 16, 23, 0.97)
+	ColBg           = winui.RGBA(15, 15, 15, 1.0) // #0F0F0F Netflix Dark Charcoal
+	ColBgHeader     = winui.RGBA(15, 15, 15, 0.94)
+	ColSurface      = winui.RGBA(24, 24, 24, 0.96) // #181818
+	ColSurfaceHover = winui.RGBA(36, 36, 36, 0.98) // #242424
+	ColPillBg       = winui.RGBA(22, 22, 22, 0.90)
+	ColDrawer       = winui.RGBA(18, 18, 20, 0.98)
 	ColBorder       = winui.RGBA(255, 255, 255, 0.08)
-	ColBorderHi     = winui.RGBA(255, 255, 255, 0.20)
+	ColBorderHi     = winui.RGBA(255, 255, 255, 0.18)
 
 	ColGold    = winui.RGBA(245, 197, 24, 1.0) // IMDb Gold
 	ColCrimson = winui.RGBA(255, 77, 109, 1.0) // Error / Alert
 
-	ColText      = winui.RGBA(245, 247, 252, 1.0)
-	ColTextMuted = winui.RGBA(168, 178, 198, 1.0)
-	ColTextDim   = winui.RGBA(110, 120, 140, 1.0)
+	ColText      = winui.RGBA(248, 248, 250, 1.0)
+	ColTextMuted = winui.RGBA(168, 168, 178, 1.0)
+	ColTextDim   = winui.RGBA(112, 112, 122, 1.0)
 )
 
 // AccentPreset defines a curated cinema accent theme with high-contrast text color.
@@ -41,7 +42,7 @@ var AccentPresets = []AccentPreset{
 		Name:      "Cinema Red",
 		Accent:    winui.RGBA(229, 9, 20, 1.0),
 		Hover:     winui.RGBA(255, 42, 54, 1.0),
-		Glow:      winui.RGBA(255, 59, 71, 1.0),
+		Glow:      winui.RGBA(229, 9, 20, 1.0),
 		Secondary: winui.RGBA(255, 107, 74, 1.0),
 		OnAccent:  winui.RGBA(255, 255, 255, 1.0),
 	},
@@ -52,14 +53,14 @@ var AccentPresets = []AccentPreset{
 		Hover:     winui.RGBA(180, 255, 61, 1.0),
 		Glow:      winui.RGBA(150, 242, 7, 1.0),
 		Secondary: winui.RGBA(0, 212, 255, 1.0),
-		OnAccent:  winui.RGBA(10, 14, 18, 1.0),
+		OnAccent:  winui.RGBA(12, 14, 16, 1.0),
 	},
 	{
 		ID:        "fluent_azure",
 		Name:      "Fluent Azure",
 		Accent:    winui.RGBA(0, 149, 255, 1.0),
 		Hover:     winui.RGBA(59, 176, 255, 1.0),
-		Glow:      winui.RGBA(0, 180, 255, 1.0),
+		Glow:      winui.RGBA(0, 168, 255, 1.0),
 		Secondary: winui.RGBA(108, 99, 255, 1.0),
 		OnAccent:  winui.RGBA(255, 255, 255, 1.0),
 	},
@@ -68,7 +69,7 @@ var AccentPresets = []AccentPreset{
 		Name:      "Cyber Violet",
 		Accent:    winui.RGBA(139, 92, 246, 1.0),
 		Hover:     winui.RGBA(167, 139, 250, 1.0),
-		Glow:      winui.RGBA(168, 85, 247, 1.0),
+		Glow:      winui.RGBA(155, 85, 247, 1.0),
 		Secondary: winui.RGBA(236, 72, 153, 1.0),
 		OnAccent:  winui.RGBA(255, 255, 255, 1.0),
 	},
@@ -79,7 +80,7 @@ var AccentPresets = []AccentPreset{
 		Hover:     winui.RGBA(255, 210, 63, 1.0),
 		Glow:      winui.RGBA(255, 159, 28, 1.0),
 		Secondary: winui.RGBA(255, 89, 94, 1.0),
-		OnAccent:  winui.RGBA(10, 14, 18, 1.0),
+		OnAccent:  winui.RGBA(12, 14, 16, 1.0),
 	},
 	{
 		ID:        "neon_cyan",
@@ -88,7 +89,7 @@ var AccentPresets = []AccentPreset{
 		Hover:     winui.RGBA(76, 227, 255, 1.0),
 		Glow:      winui.RGBA(0, 229, 255, 1.0),
 		Secondary: winui.RGBA(123, 66, 255, 1.0),
-		OnAccent:  winui.RGBA(10, 14, 18, 1.0),
+		OnAccent:  winui.RGBA(12, 14, 16, 1.0),
 	},
 	{
 		ID:        "rose_crimson",
@@ -165,80 +166,104 @@ func (a *App) drawGlassPanel(r winui.Rect, radius, hoverAmt float32, glowCol win
 	if hoverAmt > 0.02 {
 		a.drawScaledGlow(
 			r.X+r.W*0.5, r.Y+r.H*0.5,
-			r.W*0.62, r.H*0.62,
-			glowCol, 0.16*hoverAmt,
+			r.W*0.60, r.H*0.60,
+			glowCol, 0.14*hoverAmt,
 		)
 	}
 	bg := lerpColor(ColSurface, ColSurfaceHover, hoverAmt)
 	winui.FillRoundedRect(r, radius, bg)
-	// Subtle Fluent top specular sheen
-	winui.FillLinearGradRect(
-		winui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H * 0.42},
-		radius, true,
-		winui.RGBA(255, 255, 255, 0.04+0.03*hoverAmt),
-		winui.RGBA(255, 255, 255, 0.0),
-	)
-	border := lerpColor(ColBorder, glowCol.WithAlpha(0.65), hoverAmt)
-	winui.StrokeRoundedRect(r, radius, 1.0+0.4*hoverAmt, border)
+	border := lerpColor(ColBorder, glowCol.WithAlpha(0.55), hoverAmt)
+	winui.StrokeRoundedRect(r, radius, 1.0+0.3*hoverAmt, border)
 }
 
-func (a *App) drawGlowButton(r winui.Rect, label string, fontSize float32, hoverAmt float32, primary bool, accent winui.Color) {
-	radius := float32(8)
-	if r.H < 30 {
-		radius = r.H * 0.5
+// drawGradientCard renders a Ref #1 style subtle diagonal tinted dark card.
+func (a *App) drawGradientCard(r winui.Rect, radius, hoverAmt float32, tintCol winui.Color) {
+	if hoverAmt > 0.02 {
+		a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.60, r.H*0.60, tintCol, 0.15*hoverAmt)
 	}
+	winui.FillRoundedRect(r, radius, ColSurface)
+	winui.FillDiagGradRect(r, radius, tintCol.WithAlpha(0.14+0.09*hoverAmt), winui.RGBA(24, 24, 24, 0.0))
+	border := lerpColor(ColBorder, tintCol.WithAlpha(0.60), hoverAmt)
+	winui.StrokeRoundedRect(r, radius, 1.0+0.35*hoverAmt, border)
+}
+
+// drawPillButton renders a Netflix-style pill button with centered vector icon + vertically centered label.
+func (a *App) drawPillButton(r winui.Rect, label string, iconKind int, fontSize, hoverAmt float32, primary bool, accent winui.Color) {
+	radius := r.H * 0.5
+	var textCol winui.Color
 	if primary {
 		hoverCol := a.theme.Preset.Hover
 		glowCol := a.theme.Preset.Glow
-		onText := a.theme.Preset.OnAccent
+		textCol = a.theme.Preset.OnAccent
 		if accent != a.theme.Preset.Accent {
 			hoverCol = lerpColor(accent, winui.RGBA(255, 255, 255, 1.0), 0.22)
 			glowCol = accent
 			if (accent.R*0.299 + accent.G*0.587 + accent.B*0.114) > 0.62 {
-				onText = winui.RGBA(10, 14, 18, 1.0)
+				textCol = winui.RGBA(12, 14, 16, 1.0)
 			} else {
-				onText = winui.RGBA(255, 255, 255, 1.0)
+				textCol = winui.RGBA(255, 255, 255, 1.0)
 			}
 		}
-		a.drawScaledGlow(
-			r.X+r.W*0.5, r.Y+r.H*0.5,
-			r.W*0.66, r.H*1.15,
-			glowCol, 0.22+0.24*hoverAmt,
-		)
+		a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.65, r.H*1.1, glowCol, 0.20+0.22*hoverAmt)
 		fill := lerpColor(accent, hoverCol, hoverAmt)
 		winui.FillRoundedRect(r, radius, fill)
-		winui.StrokeRoundedRect(r, radius, 1.0, winui.RGBA(255, 255, 255, 0.28))
-		winui.DrawText(label, r, fontSize, 700, onText, winui.AlignCenter, false, true)
 	} else {
 		if hoverAmt > 0.02 {
-			a.drawScaledGlow(
-				r.X+r.W*0.5, r.Y+r.H*0.5,
-				r.W*0.58, r.H*0.95,
-				accent, 0.16*hoverAmt,
-			)
+			a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.55, r.H*0.9, accent, 0.14*hoverAmt)
 		}
-		fill := lerpColor(winui.RGBA(28, 32, 44, 0.78), winui.RGBA(42, 48, 66, 0.92), hoverAmt)
+		fill := lerpColor(winui.RGBA(34, 34, 38, 0.88), winui.RGBA(50, 50, 56, 0.96), hoverAmt)
 		winui.FillRoundedRect(r, radius, fill)
-		border := lerpColor(ColBorderHi, accent.WithAlpha(0.75), hoverAmt)
-		winui.StrokeRoundedRect(r, radius, 1.0, border)
-		winui.DrawText(label, r, fontSize, 600, ColText, winui.AlignCenter, false, true)
+		winui.StrokeRoundedRect(r, radius, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), hoverAmt))
+		textCol = ColText
+	}
+
+	if iconKind >= 0 && label != "" {
+		iconSz := fontSize * 0.95
+		gap := float32(8)
+		tw := winui.MeasureTextWidth(label, fontSize, 600)
+		totalW := iconSz + gap + tw
+		startX := r.X + (r.W-totalW)*0.5
+		if startX < r.X+10 {
+			startX = r.X + 10
+		}
+		winui.DrawIcon(iconKind, startX+iconSz*0.5, r.Y+r.H*0.5, iconSz, 1.8, textCol)
+		winui.DrawText(label, winui.Rect{X: startX + iconSz + gap, Y: r.Y, W: r.X + r.W - (startX + iconSz + gap) - 8, H: r.H},
+			fontSize, 600, textCol, winui.AlignLeading, winui.VAlignCenter, false, true)
+	} else if iconKind >= 0 {
+		winui.DrawIcon(iconKind, r.X+r.W*0.5, r.Y+r.H*0.5, fontSize, 1.8, textCol)
+	} else {
+		winui.DrawText(label, r, fontSize, 600, textCol, winui.AlignCenter, winui.VAlignCenter, false, true)
 	}
 }
 
-func drawPillBadge(x, y float32, text string, bgCol, textCol winui.Color, fontSize float32) float32 {
+func (a *App) drawIconCircle(r winui.Rect, iconKind int, iconSize, hoverAmt float32, iconCol, bgCol winui.Color) {
+	cx := r.X + r.W*0.5
+	cy := r.Y + r.H*0.5
+	rad := r.W * 0.5
+	if r.H < r.W {
+		rad = r.H * 0.5
+	}
+	if bgCol.A > 0.01 || hoverAmt > 0.02 {
+		fill := lerpColor(bgCol, winui.RGBA(255, 255, 255, 0.14), hoverAmt)
+		winui.FillCircle(cx, cy, rad, fill)
+	}
+	winui.DrawIcon(iconKind, cx, cy, iconSize, 1.9, iconCol)
+}
+
+func drawBadge(x, y float32, text string, bgCol, textCol winui.Color, fontSize float32) float32 {
 	tw := winui.MeasureTextWidth(text, fontSize, 600)
-	pw := tw + 16
-	ph := fontSize + 10
+	pw := tw + 20
+	ph := fontSize + 11
 	r := winui.Rect{X: x, Y: y, W: pw, H: ph}
 	winui.FillRoundedRect(r, ph*0.5, bgCol)
 	winui.StrokeRoundedRect(r, ph*0.5, 1.0, textCol.WithAlpha(0.32))
-	winui.DrawText(text, r, fontSize, 600, textCol, winui.AlignCenter, false, true)
+	winui.DrawText(text, r, fontSize, 600, textCol, winui.AlignCenter, winui.VAlignCenter, false, true)
 	return pw
 }
 
 func (a *App) drawCachedImage(rawURL string, r winui.Rect, radius float32, cover bool, opacity float32) {
 	if rawURL == "" {
-		winui.FillRoundedRect(r, radius, winui.RGBA(22, 24, 34, 0.95))
+		winui.FillRoundedRect(r, radius, winui.RGBA(24, 24, 26, 0.96))
 		return
 	}
 	id := winui.ImageID(rawURL)
@@ -254,8 +279,8 @@ func (a *App) drawCachedImage(rawURL string, r winui.Rect, radius float32, cover
 	}
 	winui.FillLinearGradRect(
 		r, radius, true,
-		winui.RGBA(24, 27, 38, 0.95),
-		winui.RGBA(14, 16, 24, 0.95),
+		winui.RGBA(28, 28, 30, 0.96),
+		winui.RGBA(18, 18, 20, 0.96),
 	)
 	winui.StrokeRoundedRect(r, radius, 1.0, ColBorder)
 }

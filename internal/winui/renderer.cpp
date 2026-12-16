@@ -40,9 +40,10 @@ struct CachedImage {
     uint64_t     lastUsed;
 };
 
-static HWND                    g_hwnd       = NULL;
-static ID2D1Factory*           g_d2dFactory = NULL;
-static ID2D1HwndRenderTarget*  g_rt         = NULL;
+static HWND                    g_hwnd        = NULL;
+static ID2D1Factory*           g_d2dFactory  = NULL;
+static ID2D1StrokeStyle*       g_roundStroke = NULL;
+static ID2D1HwndRenderTarget*  g_rt          = NULL;
 static ID2D1SolidColorBrush*   g_solidBrush = NULL;
 static IDWriteFactory*         g_dwFactory  = NULL;
 static IWICImagingFactory*     g_wicFactory = NULL;
@@ -335,6 +336,15 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &g_d2dFactory))) {
         return 1;
     }
+    {
+        D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND,
+            D2D1_CAP_STYLE_ROUND,
+            D2D1_CAP_STYLE_ROUND,
+            D2D1_LINE_JOIN_ROUND
+        );
+        g_d2dFactory->CreateStrokeStyle(sp, NULL, 0, &g_roundStroke);
+    }
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&g_dwFactory))) {
         return 2;
     }
@@ -393,6 +403,7 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
         DispatchMessageW(&msg);
     }
 
+    SafeRelease(g_roundStroke);
     SafeRelease(g_wicFactory);
     SafeRelease(g_dwFactory);
     SafeRelease(g_d2dFactory);
@@ -548,6 +559,286 @@ void wi_fill_linear_grad_rect(float x, float y, float w, float h, float rx,
     col->Release();
 }
 
+void wi_fill_diag_grad_rect(float x, float y, float w, float h, float rx,
+                            float r0, float g0, float b0, float a0,
+                            float r1, float g1, float b1, float a1) {
+    if (!g_rt) return;
+    D2D1_GRADIENT_STOP stops[2] = {
+        {0.0f, D2D1::ColorF(r0, g0, b0, a0)},
+        {1.0f, D2D1::ColorF(r1, g1, b1, a1)},
+    };
+    ID2D1GradientStopCollection* col = NULL;
+    if (FAILED(g_rt->CreateGradientStopCollection(stops, 2, &col))) return;
+
+    D2D1_POINT_2F p0 = D2D1::Point2F(x, y);
+    D2D1_POINT_2F p1 = D2D1::Point2F(x + w, y + h);
+    ID2D1LinearGradientBrush* brush = NULL;
+    if (SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(p0, p1), col, &brush))) {
+        if (rx > 0.5f) {
+            g_rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, rx), brush);
+        } else {
+            g_rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush);
+        }
+        brush->Release();
+    }
+    col->Release();
+}
+
+void wi_fill_circle(float cx, float cy, float radius, float r, float g, float b, float a) {
+    if (!g_rt || !g_solidBrush || a <= 0.001f || radius <= 0.1f) return;
+    g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
+    g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), g_solidBrush);
+}
+
+static void FillPoly3(D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_POINT_2F p2) {
+    if (!g_d2dFactory || !g_rt || !g_solidBrush) return;
+    ID2D1PathGeometry* path = NULL;
+    if (FAILED(g_d2dFactory->CreatePathGeometry(&path))) return;
+    ID2D1GeometrySink* sink = NULL;
+    if (SUCCEEDED(path->Open(&sink))) {
+        sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(p1);
+        sink->AddLine(p2);
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->Close();
+        sink->Release();
+        g_rt->FillGeometry(path, g_solidBrush);
+    }
+    path->Release();
+}
+
+static void DrawPolyline(const D2D1_POINT_2F* pts, int count, float strokeW) {
+    if (!g_d2dFactory || !g_rt || !g_solidBrush || count < 2) return;
+    ID2D1PathGeometry* path = NULL;
+    if (FAILED(g_d2dFactory->CreatePathGeometry(&path))) return;
+    ID2D1GeometrySink* sink = NULL;
+    if (SUCCEEDED(path->Open(&sink))) {
+        sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+        for (int i = 1; i < count; i++) {
+            sink->AddLine(pts[i]);
+        }
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        sink->Release();
+        g_rt->DrawGeometry(path, g_solidBrush, strokeW, g_roundStroke);
+    }
+    path->Release();
+}
+
+static void DrawArc(float cx, float cy, float radius, float a0, float a1, float strokeW, D2D1_ARC_SIZE arcSz) {
+    if (!g_d2dFactory || !g_rt || !g_solidBrush) return;
+    D2D1_POINT_2F p0 = D2D1::Point2F(cx + cosf(a0) * radius, cy + sinf(a0) * radius);
+    D2D1_POINT_2F p1 = D2D1::Point2F(cx + cosf(a1) * radius, cy + sinf(a1) * radius);
+    ID2D1PathGeometry* path = NULL;
+    if (FAILED(g_d2dFactory->CreatePathGeometry(&path))) return;
+    ID2D1GeometrySink* sink = NULL;
+    if (SUCCEEDED(path->Open(&sink))) {
+        sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc(D2D1::ArcSegment(
+            p1, D2D1::SizeF(radius, radius), 0.0f,
+            D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSz
+        ));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        sink->Release();
+        g_rt->DrawGeometry(path, g_solidBrush, strokeW, g_roundStroke);
+    }
+    path->Release();
+}
+
+void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW, float r, float g, float b, float a) {
+    if (!g_rt || !g_solidBrush || !g_d2dFactory || a <= 0.001f) return;
+    g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
+    float s = size * 0.5f;
+    if (strokeW <= 0) strokeW = 1.8f;
+
+    switch (kind) {
+    case 0: // IconPlay
+        FillPoly3(
+            D2D1::Point2F(cx - s * 0.34f, cy - s * 0.52f),
+            D2D1::Point2F(cx - s * 0.34f, cy + s * 0.52f),
+            D2D1::Point2F(cx + s * 0.54f, cy)
+        );
+        break;
+
+    case 1: { // IconPause
+        float bw = s * 0.24f;
+        float bh = s * 0.92f;
+        float gap = s * 0.20f;
+        g_rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - gap - bw, cy - bh * 0.5f, cx - gap, cy + bh * 0.5f), bw * 0.35f, bw * 0.35f), g_solidBrush);
+        g_rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + gap, cy - bh * 0.5f, cx + gap + bw, cy + bh * 0.5f), bw * 0.35f, bw * 0.35f), g_solidBrush);
+        break;
+    }
+
+    case 2: // IconVolume
+    case 3: { // IconVolumeMute
+        ID2D1PathGeometry* path = NULL;
+        if (SUCCEEDED(g_d2dFactory->CreatePathGeometry(&path))) {
+            ID2D1GeometrySink* sink = NULL;
+            if (SUCCEEDED(path->Open(&sink))) {
+                sink->BeginFigure(D2D1::Point2F(cx - s * 0.62f, cy - s * 0.24f), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(cx - s * 0.32f, cy - s * 0.24f));
+                sink->AddLine(D2D1::Point2F(cx + s * 0.04f, cy - s * 0.54f));
+                sink->AddLine(D2D1::Point2F(cx + s * 0.04f, cy + s * 0.54f));
+                sink->AddLine(D2D1::Point2F(cx - s * 0.32f, cy + s * 0.24f));
+                sink->AddLine(D2D1::Point2F(cx - s * 0.62f, cy + s * 0.24f));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                sink->Release();
+                g_rt->FillGeometry(path, g_solidBrush);
+            }
+            path->Release();
+        }
+        if (kind == 2) {
+            DrawArc(cx + s * 0.06f, cy, s * 0.30f, -0.78f, 0.78f, strokeW, D2D1_ARC_SIZE_SMALL);
+            DrawArc(cx + s * 0.08f, cy, s * 0.54f, -0.82f, 0.82f, strokeW, D2D1_ARC_SIZE_SMALL);
+        } else {
+            g_rt->DrawLine(D2D1::Point2F(cx + s * 0.24f, cy - s * 0.22f), D2D1::Point2F(cx + s * 0.62f, cy + s * 0.22f), g_solidBrush, strokeW, g_roundStroke);
+            g_rt->DrawLine(D2D1::Point2F(cx + s * 0.62f, cy - s * 0.22f), D2D1::Point2F(cx + s * 0.24f, cy + s * 0.22f), g_solidBrush, strokeW, g_roundStroke);
+        }
+        break;
+    }
+
+    case 4: { // IconTracks (Ref #2 speech-bubble / caption box with 3 lines)
+        D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
+            D2D1::RectF(cx - s * 0.62f, cy - s * 0.44f, cx + s * 0.62f, cy + s * 0.40f),
+            s * 0.16f, s * 0.16f
+        );
+        g_rt->DrawRoundedRectangle(rr, g_solidBrush, strokeW);
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.34f, cy - s * 0.12f), D2D1::Point2F(cx + s * 0.34f, cy - s * 0.12f), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.34f, cy + s * 0.14f), D2D1::Point2F(cx + s * 0.08f, cy + s * 0.14f), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        g_rt->DrawLine(D2D1::Point2F(cx + s * 0.22f, cy + s * 0.14f), D2D1::Point2F(cx + s * 0.34f, cy + s * 0.14f), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        break;
+    }
+
+    case 5: { // IconFullscreen (4 outward corner brackets)
+        float arm = s * 0.32f;
+        float e = s * 0.56f;
+        D2D1_POINT_2F tl[3] = {D2D1::Point2F(cx - e, cy - e + arm), D2D1::Point2F(cx - e, cy - e), D2D1::Point2F(cx - e + arm, cy - e)};
+        D2D1_POINT_2F tr[3] = {D2D1::Point2F(cx + e - arm, cy - e), D2D1::Point2F(cx + e, cy - e), D2D1::Point2F(cx + e, cy - e + arm)};
+        D2D1_POINT_2F br[3] = {D2D1::Point2F(cx + e, cy + e - arm), D2D1::Point2F(cx + e, cy + e), D2D1::Point2F(cx + e - arm, cy + e)};
+        D2D1_POINT_2F bl[3] = {D2D1::Point2F(cx - e + arm, cy + e), D2D1::Point2F(cx - e, cy + e), D2D1::Point2F(cx - e, cy + e - arm)};
+        DrawPolyline(tl, 3, strokeW);
+        DrawPolyline(tr, 3, strokeW);
+        DrawPolyline(br, 3, strokeW);
+        DrawPolyline(bl, 3, strokeW);
+        break;
+    }
+
+    case 6: { // IconExitFullscreen (4 inward corner brackets)
+        float arm = s * 0.30f;
+        float e = s * 0.24f;
+        D2D1_POINT_2F tl[3] = {D2D1::Point2F(cx - e - arm, cy - e), D2D1::Point2F(cx - e, cy - e), D2D1::Point2F(cx - e, cy - e - arm)};
+        D2D1_POINT_2F tr[3] = {D2D1::Point2F(cx + e, cy - e - arm), D2D1::Point2F(cx + e, cy - e), D2D1::Point2F(cx + e + arm, cy - e)};
+        D2D1_POINT_2F br[3] = {D2D1::Point2F(cx + e + arm, cy + e), D2D1::Point2F(cx + e, cy + e), D2D1::Point2F(cx + e, cy + e + arm)};
+        D2D1_POINT_2F bl[3] = {D2D1::Point2F(cx - e, cy + e + arm), D2D1::Point2F(cx - e, cy + e), D2D1::Point2F(cx - e - arm, cy + e)};
+        DrawPolyline(tl, 3, strokeW);
+        DrawPolyline(tr, 3, strokeW);
+        DrawPolyline(br, 3, strokeW);
+        DrawPolyline(bl, 3, strokeW);
+        break;
+    }
+
+    case 7: { // IconClose (thin crisp X)
+        float d = s * 0.48f;
+        g_rt->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), g_solidBrush, strokeW, g_roundStroke);
+        g_rt->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), g_solidBrush, strokeW, g_roundStroke);
+        break;
+    }
+
+    case 8: { // IconSearch
+        float rCirc = s * 0.38f;
+        float ox = cx - s * 0.12f;
+        float oy = cy - s * 0.12f;
+        g_rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ox, oy), rCirc, rCirc), g_solidBrush, strokeW);
+        g_rt->DrawLine(D2D1::Point2F(ox + rCirc * 0.72f, oy + rCirc * 0.72f), D2D1::Point2F(cx + s * 0.56f, cy + s * 0.56f), g_solidBrush, strokeW, g_roundStroke);
+        break;
+    }
+
+    case 9: { // IconBack
+        D2D1_POINT_2F ch[3] = {D2D1::Point2F(cx + s * 0.04f, cy - s * 0.40f), D2D1::Point2F(cx - s * 0.40f, cy), D2D1::Point2F(cx + s * 0.04f, cy + s * 0.40f)};
+        DrawPolyline(ch, 3, strokeW);
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.36f, cy), D2D1::Point2F(cx + s * 0.48f, cy), g_solidBrush, strokeW, g_roundStroke);
+        break;
+    }
+
+    case 10: { // IconChevronLeft
+        D2D1_POINT_2F ch[3] = {D2D1::Point2F(cx + s * 0.22f, cy - s * 0.46f), D2D1::Point2F(cx - s * 0.24f, cy), D2D1::Point2F(cx + s * 0.22f, cy + s * 0.46f)};
+        DrawPolyline(ch, 3, strokeW);
+        break;
+    }
+
+    case 11: { // IconChevronRight
+        D2D1_POINT_2F ch[3] = {D2D1::Point2F(cx - s * 0.22f, cy - s * 0.46f), D2D1::Point2F(cx + s * 0.24f, cy), D2D1::Point2F(cx - s * 0.22f, cy + s * 0.46f)};
+        DrawPolyline(ch, 3, strokeW);
+        break;
+    }
+
+    case 12: { // IconChevronDown
+        D2D1_POINT_2F ch[3] = {D2D1::Point2F(cx - s * 0.46f, cy - s * 0.20f), D2D1::Point2F(cx, cy + s * 0.24f), D2D1::Point2F(cx + s * 0.46f, cy - s * 0.20f)};
+        DrawPolyline(ch, 3, strokeW);
+        break;
+    }
+
+    case 13: { // IconRefresh
+        float rad = s * 0.48f;
+        DrawArc(cx, cy, rad, -1.0f, 3.85f, strokeW, D2D1_ARC_SIZE_LARGE);
+        D2D1_POINT_2F ax[3] = {
+            D2D1::Point2F(cx + cosf(-1.0f) * rad - s * 0.24f, cy + sinf(-1.0f) * rad - s * 0.04f),
+            D2D1::Point2F(cx + cosf(-1.0f) * rad, cy + sinf(-1.0f) * rad),
+            D2D1::Point2F(cx + cosf(-1.0f) * rad + s * 0.06f, cy + sinf(-1.0f) * rad - s * 0.26f)
+        };
+        DrawPolyline(ax, 3, strokeW);
+        break;
+    }
+
+    case 14: { // IconSliders
+        float y0 = cy - s * 0.34f, y1 = cy, y2 = cy + s * 0.34f;
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.56f, y0), D2D1::Point2F(cx + s * 0.56f, y0), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.56f, y1), D2D1::Point2F(cx + s * 0.56f, y1), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        g_rt->DrawLine(D2D1::Point2F(cx - s * 0.56f, y2), D2D1::Point2F(cx + s * 0.56f, y2), g_solidBrush, strokeW * 0.9f, g_roundStroke);
+        g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - s * 0.18f, y0), s * 0.14f, s * 0.14f), g_solidBrush);
+        g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + s * 0.22f, y1), s * 0.14f, s * 0.14f), g_solidBrush);
+        g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - s * 0.04f, y2), s * 0.14f, s * 0.14f), g_solidBrush);
+        break;
+    }
+
+    case 15: { // IconSkipBack (double left triangles)
+        FillPoly3(D2D1::Point2F(cx, cy - s * 0.38f), D2D1::Point2F(cx, cy + s * 0.38f), D2D1::Point2F(cx - s * 0.48f, cy));
+        FillPoly3(D2D1::Point2F(cx + s * 0.48f, cy - s * 0.38f), D2D1::Point2F(cx + s * 0.48f, cy + s * 0.38f), D2D1::Point2F(cx, cy));
+        break;
+    }
+
+    case 16: { // IconSkipFwd (double right triangles)
+        FillPoly3(D2D1::Point2F(cx - s * 0.48f, cy - s * 0.38f), D2D1::Point2F(cx - s * 0.48f, cy + s * 0.38f), D2D1::Point2F(cx, cy));
+        FillPoly3(D2D1::Point2F(cx, cy - s * 0.38f), D2D1::Point2F(cx, cy + s * 0.38f), D2D1::Point2F(cx + s * 0.48f, cy));
+        break;
+    }
+
+    case 17: { // IconCopy
+        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - s * 0.22f, cy - s * 0.44f, cx + s * 0.48f, cy + s * 0.28f), s * 0.12f, s * 0.12f), g_solidBrush, strokeW);
+        D2D1_POINT_2F back[4] = {
+            D2D1::Point2F(cx - s * 0.22f, cy - s * 0.18f),
+            D2D1::Point2F(cx - s * 0.48f, cy - s * 0.18f),
+            D2D1::Point2F(cx - s * 0.48f, cy + s * 0.48f),
+            D2D1::Point2F(cx + s * 0.22f, cy + s * 0.48f)
+        };
+        DrawPolyline(back, 4, strokeW);
+        break;
+    }
+
+    case 18: { // IconCheck
+        D2D1_POINT_2F ch[3] = {
+            D2D1::Point2F(cx - s * 0.42f, cy + s * 0.04f),
+            D2D1::Point2F(cx - s * 0.10f, cy + s * 0.36f),
+            D2D1::Point2F(cx + s * 0.46f, cy - s * 0.30f)
+        };
+        DrawPolyline(ch, 3, strokeW);
+        break;
+    }
+    }
+}
+
 void wi_draw_radial_glow(float cx, float cy, float rx, float ry, float r, float g, float b, float innerAlpha) {
     if (!g_rt || rx <= 1.0f || ry <= 1.0f || innerAlpha <= 0.001f) return;
     D2D1_GRADIENT_STOP stops[3] = {
@@ -637,7 +928,7 @@ void wi_pop_rounded_clip(void) {
 }
 
 static IDWriteTextLayout* BuildTextLayout(const std::wstring& ws, float maxW, float maxH,
-                                          float fontSize, int weight, int align, int wrap, int autoRTL) {
+                                          float fontSize, int weight, int align, int vAlign, int wrap, int autoRTL) {
     if (!g_dwFactory) return NULL;
     DWRITE_FONT_WEIGHT fw = DWRITE_FONT_WEIGHT_NORMAL;
     if (weight >= 700) fw = DWRITE_FONT_WEIGHT_BOLD;
@@ -653,17 +944,22 @@ static IDWriteTextLayout* BuildTextLayout(const std::wstring& ws, float maxW, fl
 
     if (autoRTL && HasRTLChars(ws)) {
         fmt->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
-        if (align == 0) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        else if (align == 1) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        else fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
     } else {
         fmt->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
-        if (align == 0) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        else if (align == 1) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        else fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 
+    if (align == 0) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    else if (align == 1) fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    else fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    if (vAlign == 1) fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    else if (vAlign == 2) fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_FAR);
+    else fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+
     fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (wrap) {
+        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, fontSize * 1.48f, fontSize * 1.15f);
+    }
 
     if (!wrap) {
         DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
@@ -686,11 +982,11 @@ static IDWriteTextLayout* BuildTextLayout(const std::wstring& ws, float maxW, fl
 void wi_draw_text(const char* text_utf8, float x, float y, float w, float h,
                   float fontSize, int weight,
                   float r, float g, float b, float a,
-                  int align, int wrap, int autoRTL) {
+                  int align, int vAlign, int wrap, int autoRTL) {
     if (!g_rt || !g_solidBrush || !text_utf8 || !*text_utf8 || a <= 0.001f) return;
     std::wstring ws = Utf8ToWide(text_utf8);
     if (ws.empty()) return;
-    IDWriteTextLayout* layout = BuildTextLayout(ws, w, h, fontSize, weight, align, wrap, autoRTL);
+    IDWriteTextLayout* layout = BuildTextLayout(ws, w, h, fontSize, weight, align, vAlign, wrap, autoRTL);
     if (!layout) return;
     g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
     g_rt->DrawTextLayout(D2D1::Point2F(x, y), layout, g_solidBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -701,10 +997,10 @@ float wi_measure_text_height(const char* text_utf8, float maxW, float fontSize, 
     if (!text_utf8 || !*text_utf8) return 0.0f;
     std::wstring ws = Utf8ToWide(text_utf8);
     if (ws.empty()) return 0.0f;
-    IDWriteTextLayout* layout = BuildTextLayout(ws, maxW, 10000.0f, fontSize, weight, 0, 1, autoRTL);
-    if (!layout) return fontSize * 1.4f;
+    IDWriteTextLayout* layout = BuildTextLayout(ws, maxW, 10000.0f, fontSize, weight, 0, 0, 1, autoRTL);
+    if (!layout) return fontSize * 1.48f;
     DWRITE_TEXT_METRICS m;
-    float res = fontSize * 1.4f;
+    float res = fontSize * 1.48f;
     if (SUCCEEDED(layout->GetMetrics(&m))) {
         res = m.height;
     }
@@ -716,7 +1012,7 @@ float wi_measure_text_width(const char* text_utf8, float fontSize, int weight) {
     if (!text_utf8 || !*text_utf8) return 0.0f;
     std::wstring ws = Utf8ToWide(text_utf8);
     if (ws.empty()) return 0.0f;
-    IDWriteTextLayout* layout = BuildTextLayout(ws, 10000.0f, 1000.0f, fontSize, weight, 0, 0, 0);
+    IDWriteTextLayout* layout = BuildTextLayout(ws, 10000.0f, 1000.0f, fontSize, weight, 0, 0, 0, 0);
     if (!layout) return 0.0f;
     DWRITE_TEXT_METRICS m;
     float res = 0.0f;

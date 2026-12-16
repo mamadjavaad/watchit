@@ -39,6 +39,33 @@ const (
 	AlignLeading  = 0
 	AlignCenter   = 1
 	AlignTrailing = 2
+
+	VAlignTop    = 0
+	VAlignCenter = 1
+	VAlignBottom = 2
+)
+
+// Vector icon constants rendered directly by Direct2D geometry.
+const (
+	IconPlay           = 0
+	IconPause          = 1
+	IconVolume         = 2
+	IconVolumeMute     = 3
+	IconTracks         = 4
+	IconFullscreen     = 5
+	IconExitFullscreen = 6
+	IconClose          = 7
+	IconSearch         = 8
+	IconBack           = 9
+	IconChevronLeft    = 10
+	IconChevronRight   = 11
+	IconChevronDown    = 12
+	IconRefresh        = 13
+	IconSliders        = 14
+	IconSkipBack       = 15
+	IconSkipFwd        = 16
+	IconCopy           = 17
+	IconCheck          = 18
 )
 
 // Color represents normalized RGBA [0..1].
@@ -183,6 +210,22 @@ func FillLinearGradRect(r Rect, radius float32, vertical bool, c0, c1 Color) {
 	)
 }
 
+func FillDiagGradRect(r Rect, radius float32, c0, c1 Color) {
+	C.wi_fill_diag_grad_rect(
+		C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H), C.float(radius),
+		C.float(c0.R), C.float(c0.G), C.float(c0.B), C.float(c0.A),
+		C.float(c1.R), C.float(c1.G), C.float(c1.B), C.float(c1.A),
+	)
+}
+
+func FillCircle(cx, cy, radius float32, c Color) {
+	C.wi_fill_circle(C.float(cx), C.float(cy), C.float(radius), C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A))
+}
+
+func DrawIcon(kind int, cx, cy, size, strokeW float32, c Color) {
+	C.wi_draw_vector_icon(C.int(kind), C.float(cx), C.float(cy), C.float(size), C.float(strokeW), C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A))
+}
+
 func DrawRadialGlow(cx, cy, rx, ry float32, c Color, innerAlpha float32) {
 	C.wi_draw_radial_glow(C.float(cx), C.float(cy), C.float(rx), C.float(ry), C.float(c.R), C.float(c.G), C.float(c.B), C.float(innerAlpha))
 }
@@ -207,7 +250,7 @@ func PopRoundedClip() {
 	C.wi_pop_rounded_clip()
 }
 
-func DrawText(text string, r Rect, fontSize float32, weight int, c Color, align int, wrap, autoRTL bool) {
+func DrawText(text string, r Rect, fontSize float32, weight int, c Color, align, vAlign int, wrap, autoRTL bool) {
 	if text == "" {
 		return
 	}
@@ -223,7 +266,7 @@ func DrawText(text string, r Rect, fontSize float32, weight int, c Color, align 
 	C.wi_draw_text(cs, C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H),
 		C.float(fontSize), C.int(weight),
 		C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A),
-		C.int(align), C.int(wInt), C.int(rtlInt))
+		C.int(align), C.int(vAlign), C.int(wInt), C.int(rtlInt))
 }
 
 func MeasureTextHeight(text string, maxW, fontSize float32, weight int, autoRTL bool) float32 {

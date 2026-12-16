@@ -32,6 +32,11 @@ void wi_fill_linear_grad_rect(float x, float y, float w, float h, float rx,
                               int vertical,
                               float r0, float g0, float b0, float a0,
                               float r1, float g1, float b1, float a1);
+void wi_fill_diag_grad_rect(float x, float y, float w, float h, float rx,
+                            float r0, float g0, float b0, float a0,
+                            float r1, float g1, float b1, float a1);
+void wi_fill_circle(float cx, float cy, float radius, float r, float g, float b, float a);
+void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW, float r, float g, float b, float a);
 void wi_draw_radial_glow(float cx, float cy, float rx, float ry, float r, float g, float b, float innerAlpha);
 void wi_draw_arc_spinner(float cx, float cy, float radius, float strokeW, float angleRad, float r, float g, float b, float a);
 
@@ -41,11 +46,11 @@ void wi_pop_rect_clip(void);
 void wi_push_rounded_clip(float x, float y, float w, float h, float radius);
 void wi_pop_rounded_clip(void);
 
-// DirectWrite text (align: 0=leading, 1=center, 2=trailing; wrap: 0=ellipsis single line, 1=word wrap)
+// DirectWrite text (align: 0=leading, 1=center, 2=trailing; vAlign: 0=top, 1=center, 2=bottom; wrap: 0=ellipsis, 1=wrap)
 void  wi_draw_text(const char* text_utf8, float x, float y, float w, float h,
                    float fontSize, int weight,
                    float r, float g, float b, float a,
-                   int align, int wrap, int autoRTL);
+                   int align, int vAlign, int wrap, int autoRTL);
 float wi_measure_text_height(const char* text_utf8, float maxW, float fontSize, int weight, int autoRTL);
 float wi_measure_text_width(const char* text_utf8, float fontSize, int weight);
 

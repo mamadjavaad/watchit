@@ -13,7 +13,6 @@ func (a *App) renderPlayer() {
 	w := float32(a.width)
 	h := float32(a.height)
 	accent := a.theme.Preset.Accent
-	secCol := a.theme.Preset.Secondary
 
 	snap := a.player.Snapshot()
 
@@ -24,27 +23,28 @@ func (a *App) renderPlayer() {
 		winui.UpdateVideoFrame(buf, vw, vh)
 	}
 
-	// Real-time cinema Ambilight glow around theater viewport
+	// Pure theater black canvas + subtle Ambilight around viewport
+	winui.FillRect(winui.Rect{X: 0, Y: 0, W: w, H: h}, winui.RGBA(0, 0, 0, 1.0))
 	glowCol := winui.Color{R: snap.GlowR, G: snap.GlowG, B: snap.GlowB, A: 1.0}
-	a.drawScaledGlow(w*0.5, h*0.5, w*0.56, h*0.56, glowCol, 0.22)
+	a.drawScaledGlow(w*0.5, h*0.5, w*0.56, h*0.56, glowCol, 0.14)
 
 	winui.DrawVideoFrame(winui.Rect{X: 0, Y: 0, W: w, H: h})
 
 	if snap.State == player.StateLoading {
-		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 120, Y: h*0.5 - 56, W: 240, H: 112}, 16, ColDrawer)
-		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 120, Y: h*0.5 - 56, W: 240, H: 112}, 16, 1.0, accent.WithAlpha(0.55))
-		winui.DrawSpinner(w*0.5, h*0.5-14, 20, 3.2, a.spinAngle, accent)
-		winui.DrawText("Buffering stream...", winui.Rect{X: w*0.5 - 110, Y: h*0.5 + 18, W: 220, H: 24}, 13.5, 600, ColText, winui.AlignCenter, false, false)
+		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, winui.RGBA(18, 18, 20, 0.90))
+		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, 1.0, ColBorderHi)
+		winui.DrawSpinner(w*0.5, h*0.5-12, 19, 3.0, a.spinAngle, accent)
+		winui.DrawText("Buffering stream...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
 	} else if snap.State == player.StateError {
-		errBox := winui.Rect{X: w*0.5 - 260, Y: h*0.5 - 95, W: 520, H: 190}
-		a.drawGlassPanel(errBox, 18, 0.4, ColCrimson)
-		winui.DrawText("Stream Playback Error", winui.Rect{X: errBox.X + 20, Y: errBox.Y + 20, W: errBox.W - 40, H: 28}, 17, 700, ColCrimson, winui.AlignCenter, false, false)
-		winui.DrawText(snap.ErrorMsg, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, true, false)
+		errBox := winui.Rect{X: w*0.5 - 260, Y: h*0.5 - 98, W: 520, H: 196}
+		a.drawGlassPanel(errBox, 16, 0.35, ColCrimson)
+		winui.DrawText("Stream Playback Error", winui.Rect{X: errBox.X + 24, Y: errBox.Y + 22, W: errBox.W - 48, H: 26}, 17, 700, ColCrimson, winui.AlignCenter, winui.VAlignCenter, false, false)
+		winui.DrawText(snap.ErrorMsg, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, winui.VAlignCenter, true, false)
 
-		retryR := winui.Rect{X: errBox.X + 90, Y: errBox.Y + 134, W: 150, H: 38}
-		copyR := winui.Rect{X: errBox.X + 270, Y: errBox.Y + 134, W: 160, H: 38}
-		a.drawGlowButton(retryR, "↻ Retry Stream", 13, a.getHover("pl:retry"), true, accent)
-		a.drawGlowButton(copyR, "Copy Stream URL", 13, a.getHover("pl:copy"), false, secCol)
+		retryR := winui.Rect{X: errBox.X + 94, Y: errBox.Y + 136, W: 152, H: 38}
+		copyR := winui.Rect{X: errBox.X + 266, Y: errBox.Y + 136, W: 160, H: 38}
+		a.drawPillButton(retryR, "Retry Stream", winui.IconRefresh, 13, a.getHover("pl:retry"), true, accent)
+		a.drawPillButton(copyR, "Copy Stream URL", winui.IconCopy, 13, a.getHover("pl:copy"), false, accent)
 		a.registerHit("pl:retry", retryR, true, func(_, _ float32) {
 			a.player.Open(snap.URL, snap.Title)
 		})
@@ -55,86 +55,51 @@ func (a *App) renderPlayer() {
 	}
 
 	showOSD := snap.State != player.StatePlaying ||
+		a.trackMenuOpen ||
 		time.Now().Before(a.osdVisibleUntil) ||
 		a.draggingSeek || a.draggingVol ||
-		a.pointerY > h-120 || a.pointerY < 76
+		a.pointerY > h-120 || a.pointerY < 72
 
 	if !showOSD {
 		return
 	}
 
-	// Top Fluent Glass Bar
-	topR := winui.Rect{X: 0, Y: 0, W: w, H: 68}
-	winui.FillLinearGradRect(topR, 0, true, winui.RGBA(6, 8, 14, 0.90), winui.RGBA(6, 8, 14, 0.0))
+	// Ref #2 Top Scrim + Title + Crisp Thin White 'X' Close Icon
+	winui.FillLinearGradRect(winui.Rect{X: 0, Y: 0, W: w, H: 80}, 0, true,
+		winui.RGBA(0, 0, 0, 0.72), winui.RGBA(0, 0, 0, 0.0))
 
-	backR := winui.Rect{X: 20, Y: 16, W: 92, H: 36}
-	a.drawGlowButton(backR, "← Back", 13.5, a.getHover("pl:back"), false, secCol)
-	a.registerHit("pl:back", backR, true, func(_, _ float32) {
+	winui.DrawText(snap.Title, winui.Rect{X: 28, Y: 16, W: w - 110, H: 36},
+		15, 600, winui.RGBA(255, 255, 255, 0.88), winui.AlignLeading, winui.VAlignCenter, false, true)
+
+	closeR := winui.Rect{X: w - 62, Y: 16, W: 40, H: 40}
+	a.drawIconCircle(closeR, winui.IconClose, 18, a.getHover("pl:back"), winui.RGBA(255, 255, 255, 0.94), winui.RGBA(0, 0, 0, 0))
+	a.registerHit("pl:back", closeR, true, func(_, _ float32) {
 		a.goBack()
 	})
 
-	rx := w - 20
-	fsR := winui.Rect{X: rx - 110, Y: 16, W: 110, H: 36}
-	fsLbl := "⛶ Fullscreen"
-	if winui.IsFullscreen() {
-		fsLbl = "⛶ Windowed"
+	// Ref #2 Bottom Gradient Scrim (ZERO boxed control panel!)
+	winui.FillLinearGradRect(winui.Rect{X: 0, Y: h - 148, W: w, H: 148}, 0, true,
+		winui.RGBA(0, 0, 0, 0.0), winui.RGBA(0, 0, 0, 0.88))
+
+	// Time display neatly above right edge of scrubber (Ref #2)
+	timeStr := fmtDuration(snap.Position)
+	if snap.Duration > 0 {
+		timeStr = fmt.Sprintf("%s / %s", fmtDuration(snap.Position), fmtDuration(snap.Duration))
 	}
-	a.drawGlowButton(fsR, fsLbl, 12.5, a.getHover("pl:fs"), false, secCol)
-	a.registerHit("pl:fs", fsR, true, func(_, _ float32) {
-		winui.ToggleFullscreen()
-	})
-	rx -= 120
+	winui.DrawText(timeStr, winui.Rect{X: w - 24 - 180, Y: h - 102, W: 180, H: 20},
+		12.5, 500, winui.RGBA(230, 230, 235, 0.90), winui.AlignTrailing, winui.VAlignCenter, false, false)
 
-	spdR := winui.Rect{X: rx - 72, Y: 16, W: 72, H: 36}
-	a.drawGlowButton(spdR, fmt.Sprintf("%.2gx", snap.Speed), 13, a.getHover("pl:spd"), false, accent)
-	a.registerHit("pl:spd", spdR, true, func(_, _ float32) {
-		speeds := []float64{1.0, 1.25, 1.5, 2.0, 0.75}
-		next := 1.0
-		for i, s := range speeds {
-			if absf(s-snap.Speed) < 0.05 {
-				next = speeds[(i+1)%len(speeds)]
-				break
-			}
-		}
-		a.player.SetSpeed(next)
-	})
-	rx -= 82
-
-	if len(snap.AudioTracks) > 1 {
-		trk := snap.AudioTracks[snap.AudioIndex%len(snap.AudioTracks)]
-		lbl := trk.Language
-		if lbl == "" {
-			lbl = trk.Title
-		}
-		if lbl == "" {
-			lbl = fmt.Sprintf("Track %d", snap.AudioIndex+1)
-		}
-		audLbl := fmt.Sprintf("🔊 %d/%d %s", snap.AudioIndex+1, len(snap.AudioTracks), lbl)
-		audW := winui.MeasureTextWidth(audLbl, 12.5, 600) + 28
-		if audW < 110 {
-			audW = 110
-		}
-		audR := winui.Rect{X: rx - audW, Y: 16, W: audW, H: 36}
-		a.drawGlowButton(audR, audLbl, 12.5, a.getHover("pl:aud"), false, accent)
-		a.registerHit("pl:aud", audR, true, func(_, _ float32) {
-			next := (snap.AudioIndex + 1) % len(snap.AudioTracks)
-			a.player.SetAudioTrack(next)
-		})
-		rx -= audW + 10
-	}
-
-	winui.DrawText(snap.Title, winui.Rect{X: 128, Y: 20, W: rx - 140, H: 28}, 16, 700, ColText, winui.AlignLeading, false, true)
-
-	// Bottom Fluent Control Deck
-	deckH := float32(96)
-	deckR := winui.Rect{X: 24, Y: h - deckH - 18, W: w - 48, H: deckH}
-	a.drawGlassPanel(deckR, 18, 0.25, glowCol)
-
-	seekHit := winui.Rect{X: deckR.X + 24, Y: deckR.Y + 10, W: deckR.W - 48, H: 22}
+	// Full-width thin timeline scrubber (Ref #2)
+	seekHit := winui.Rect{X: 24, Y: h - 84, W: w - 48, H: 22}
 	a.seekBarRect = seekHit
-	trackY := deckR.Y + 19
-	trackR := winui.Rect{X: seekHit.X, Y: trackY, W: seekHit.W, H: 5}
-	winui.FillRoundedRect(trackR, 2.5, winui.RGBA(255, 255, 255, 0.16))
+	seekHov := a.getHover("pl:seek")
+	if a.draggingSeek {
+		seekHov = 1
+	}
+
+	barH := float32(3.0) + 2.0*seekHov
+	trackY := seekHit.Y + (seekHit.H-barH)*0.5
+	winui.FillRoundedRect(winui.Rect{X: seekHit.X, Y: trackY, W: seekHit.W, H: barH}, barH*0.5, winui.RGBA(255, 255, 255, 0.28))
 
 	progress := float32(0)
 	if snap.Duration > 0 {
@@ -145,14 +110,13 @@ func (a *App) renderPlayer() {
 			progress = 1
 		}
 	}
-	fillW := trackR.W * progress
-	if fillW > 2 {
-		a.drawScaledGlow(trackR.X+fillW, trackY+2.5, 26, 14, a.theme.Preset.Glow, 0.35)
-		winui.FillLinearGradRect(winui.Rect{X: trackR.X, Y: trackY, W: fillW, H: 5}, 2.5, false, secCol, accent)
+	fillW := seekHit.W * progress
+	if fillW > 1 {
+		a.drawScaledGlow(seekHit.X+fillW, trackY+barH*0.5, 22, 12, a.theme.Preset.Glow, 0.30)
+		winui.FillRoundedRect(winui.Rect{X: seekHit.X, Y: trackY, W: fillW, H: barH}, barH*0.5, accent)
 	}
-	knobX := trackR.X + fillW
-	winui.FillRoundedRect(winui.Rect{X: knobX - 7, Y: trackY - 4.5, W: 14, H: 14}, 7, accent)
-	winui.StrokeRoundedRect(winui.Rect{X: knobX - 7, Y: trackY - 4.5, W: 14, H: 14}, 7, 1.5, ColText)
+	knobR := float32(6.5) + 2.0*seekHov
+	winui.FillCircle(seekHit.X+fillW, trackY+barH*0.5, knobR, accent)
 
 	a.registerHit("pl:seek", seekHit, true, func(px, _ float32) {
 		a.draggingSeek = true
@@ -167,75 +131,188 @@ func (a *App) renderPlayer() {
 		}
 	})
 
-	cy := deckR.Y + 42
-	cx := deckR.X + 24
+	// Bottom Icon Row (y = h - 54, pure clean white icons matching Ref #2)
+	cy := h - 54
+	cx := float32(24)
+	white := winui.RGBA(255, 255, 255, 0.94)
 
-	playIcon := "▶"
+	playIcon := winui.IconPlay
 	if snap.State == player.StatePlaying {
-		playIcon = "❚❚"
+		playIcon = winui.IconPause
 	}
-	playBtn := winui.Rect{X: cx, Y: cy, W: 44, H: 40}
-	a.drawGlowButton(playBtn, playIcon, 14, a.getHover("pl:play"), true, accent)
+	playBtn := winui.Rect{X: cx, Y: cy, W: 38, H: 38}
+	a.drawIconCircle(playBtn, playIcon, 22, a.getHover("pl:play"), white, winui.RGBA(0, 0, 0, 0))
 	a.registerHit("pl:play", playBtn, true, func(_, _ float32) {
 		a.player.TogglePause()
 	})
-	cx += 54
+	cx += 50
 
-	rwBtn := winui.Rect{X: cx, Y: cy + 3, W: 52, H: 34}
-	ffBtn := winui.Rect{X: cx + 60, Y: cy + 3, W: 52, H: 34}
-	a.drawGlowButton(rwBtn, "-10s", 12.5, a.getHover("pl:rw"), false, secCol)
-	a.drawGlowButton(ffBtn, "+10s", 12.5, a.getHover("pl:ff"), false, secCol)
+	rwBtn := winui.Rect{X: cx, Y: cy, W: 36, H: 38}
+	ffBtn := winui.Rect{X: cx + 40, Y: cy, W: 36, H: 38}
+	a.drawIconCircle(rwBtn, winui.IconSkipBack, 18, a.getHover("pl:rw"), winui.RGBA(255, 255, 255, 0.85), winui.RGBA(0, 0, 0, 0))
+	a.drawIconCircle(ffBtn, winui.IconSkipFwd, 18, a.getHover("pl:ff"), winui.RGBA(255, 255, 255, 0.85), winui.RGBA(0, 0, 0, 0))
 	a.registerHit("pl:rw", rwBtn, true, func(_, _ float32) { a.player.SeekRelative(-10) })
 	a.registerHit("pl:ff", ffBtn, true, func(_, _ float32) { a.player.SeekRelative(10) })
-	cx += 124
+	cx += 88
 
-	if len(a.playlist) > 1 {
-		if a.playlistIdx > 0 {
-			prevEp := winui.Rect{X: cx, Y: cy + 3, W: 64, H: 34}
-			a.drawGlowButton(prevEp, "⏮ Prev", 12, a.getHover("pl:prevep"), false, accent)
-			a.registerHit("pl:prevep", prevEp, true, func(_, _ float32) {
-				a.startPlayback(a.playlist, a.playlistIdx-1, "")
-			})
-			cx += 72
-		}
-		if a.playlistIdx+1 < len(a.playlist) {
-			nextEp := winui.Rect{X: cx, Y: cy + 3, W: 64, H: 34}
-			a.drawGlowButton(nextEp, "Next ⏭", 12, a.getHover("pl:nextep"), false, accent)
-			a.registerHit("pl:nextep", nextEp, true, func(_, _ float32) {
-				a.startPlayback(a.playlist, a.playlistIdx+1, "")
-			})
-			cx += 72
-		}
-	}
-
-	timeStr := fmt.Sprintf("%s / %s", fmtDuration(snap.Position), fmtDuration(snap.Duration))
-	winui.DrawText(timeStr, winui.Rect{X: cx + 6, Y: cy + 9, W: 180, H: 24}, 13.5, 600, ColTextMuted, winui.AlignLeading, false, false)
-
-	volTrackW := float32(110)
-	volBar := winui.Rect{X: deckR.X + deckR.W - 24 - volTrackW, Y: cy + 8, W: volTrackW, H: 24}
-	a.volBarRect = volBar
-	muteBtn := winui.Rect{X: volBar.X - 44, Y: cy + 3, W: 36, H: 34}
-	muteIcon := "🔊"
+	// Speaker icon + sleek inline volume track
+	muteBtn := winui.Rect{X: cx, Y: cy, W: 38, H: 38}
+	volIcon := winui.IconVolume
 	if snap.Muted || snap.Volume <= 0.01 {
-		muteIcon = "🔇"
+		volIcon = winui.IconVolumeMute
 	}
-	a.drawGlowButton(muteBtn, muteIcon, 14, a.getHover("pl:mute"), false, secCol)
+	a.drawIconCircle(muteBtn, volIcon, 22, a.getHover("pl:mute"), white, winui.RGBA(0, 0, 0, 0))
 	a.registerHit("pl:mute", muteBtn, true, func(_, _ float32) {
 		a.player.ToggleMute()
 	})
+	cx += 44
 
-	vy := volBar.Y + 10
-	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW, H: 5}, 2.5, winui.RGBA(255, 255, 255, 0.16))
+	volTrackW := float32(84)
+	volBar := winui.Rect{X: cx, Y: cy + 8, W: volTrackW, H: 22}
+	a.volBarRect = volBar
+	volHov := a.getHover("pl:vol")
+	if a.draggingVol {
+		volHov = 1
+	}
+	vy := volBar.Y + 9.5
+	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW, H: 3}, 1.5, winui.RGBA(255, 255, 255, 0.28))
 	volFrac := snap.Volume
 	if snap.Muted {
 		volFrac = 0
 	}
-	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW * volFrac, H: 5}, 2.5, accent)
-	winui.FillRoundedRect(winui.Rect{X: volBar.X + volTrackW*volFrac - 6, Y: vy - 3.5, W: 12, H: 12}, 6, ColText)
+	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW * volFrac, H: 3}, 1.5, white)
+	winui.FillCircle(volBar.X+volTrackW*volFrac, vy+1.5, 4.5+1.5*volHov, white)
 	a.registerHit("pl:vol", volBar, true, func(px, _ float32) {
 		a.draggingVol = true
 		a.player.SetVolume((px - volBar.X) / volBar.W)
 	})
+	cx += volTrackW + 20
+
+	// Compact Prev / Next episode pills when watching a series
+	if len(a.playlist) > 1 {
+		if a.playlistIdx > 0 {
+			prevEp := winui.Rect{X: cx, Y: cy + 4, W: 76, H: 30}
+			a.drawPillButton(prevEp, "Prev Ep", -1, 12, a.getHover("pl:prevep"), false, accent)
+			a.registerHit("pl:prevep", prevEp, true, func(_, _ float32) {
+				a.startPlayback(a.playlist, a.playlistIdx-1, "")
+			})
+			cx += 84
+		}
+		if a.playlistIdx+1 < len(a.playlist) {
+			nextEp := winui.Rect{X: cx, Y: cy + 4, W: 76, H: 30}
+			a.drawPillButton(nextEp, "Next Ep", -1, 12, a.getHover("pl:nextep"), false, accent)
+			a.registerHit("pl:nextep", nextEp, true, func(_, _ float32) {
+				a.startPlayback(a.playlist, a.playlistIdx+1, "")
+			})
+		}
+	}
+
+	// Bottom-Right Icons: Tracks/Speed speech-box icon + 4-corner Fullscreen icon (Ref #2)
+	fsBtn := winui.Rect{X: w - 24 - 38, Y: cy, W: 38, H: 38}
+	fsIcon := winui.IconFullscreen
+	if winui.IsFullscreen() {
+		fsIcon = winui.IconExitFullscreen
+	}
+	a.drawIconCircle(fsBtn, fsIcon, 21, a.getHover("pl:fs"), white, winui.RGBA(0, 0, 0, 0))
+	a.registerHit("pl:fs", fsBtn, true, func(_, _ float32) {
+		winui.ToggleFullscreen()
+	})
+
+	trkBtn := winui.Rect{X: fsBtn.X - 18 - 38, Y: cy, W: 38, H: 38}
+	trkCol := white
+	if a.trackMenuOpen {
+		trkCol = accent
+	}
+	a.drawIconCircle(trkBtn, winui.IconTracks, 22, a.getHover("pl:trk"), trkCol, winui.RGBA(0, 0, 0, 0))
+	a.registerHit("pl:trk", trkBtn, true, func(_, _ float32) {
+		a.trackMenuOpen = !a.trackMenuOpen
+	})
+
+	// Floating Audio Track & Speed Popover when IconTracks is clicked
+	if a.trackMenuOpen {
+		a.renderTrackPopover(trkBtn.X+38, cy-14, snap)
+	}
+}
+
+func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
+	accent := a.theme.Preset.Accent
+	popW := float32(256)
+	speeds := []float64{0.75, 1.0, 1.25, 1.5, 2.0}
+
+	audioRows := len(snap.AudioTracks)
+	if audioRows == 0 {
+		audioRows = 1
+	}
+	popH := float32(46) + float32(audioRows)*34 + float32(58)
+	popX := rightEdgeX - popW
+	if popX < 24 {
+		popX = 24
+	}
+	popY := bottomY - popH
+	popR := winui.Rect{X: popX, Y: popY, W: popW, H: popH}
+
+	winui.FillRoundedRect(popR, 14, ColDrawer)
+	winui.StrokeRoundedRect(popR, 14, 1.0, ColBorderHi)
+	a.registerHit("pl:pop", popR, false, func(_, _ float32) {})
+
+	y := popY + 14
+	winui.DrawText("AUDIO TRACKS", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	y += 22
+
+	if len(snap.AudioTracks) == 0 {
+		winui.DrawText("Default Audio", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 30}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		y += 34
+	} else {
+		for i, trk := range snap.AudioTracks {
+			lbl := trk.Title
+			if lbl == "" {
+				lbl = trk.Language
+			}
+			if lbl == "" {
+				lbl = fmt.Sprintf("Audio Track %d", i+1)
+			} else if trk.Language != "" && trk.Title != "" {
+				lbl = trk.Title + " (" + trk.Language + ")"
+			}
+			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 30}
+			rowID := fmt.Sprintf("pl:pop:aud:%d", i)
+			hov := a.getHover(rowID)
+			active := i == snap.AudioIndex
+			if active || hov > 0.05 {
+				bg := winui.RGBA(255, 255, 255, 0.08*hov)
+				if active {
+					bg = accent.WithAlpha(0.18)
+				}
+				winui.FillRoundedRect(rowR, 8, bg)
+			}
+			if active {
+				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+15, 12, 2.0, accent)
+			}
+			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 30}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+			idx := i
+			a.registerHit(rowID, rowR, true, func(_, _ float32) {
+				a.player.SetAudioTrack(idx)
+				a.trackMenuOpen = false
+			})
+			y += 34
+		}
+	}
+
+	y += 6
+	winui.FillRect(winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 1}, ColBorder)
+	y += 10
+	winui.DrawText("SPEED", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 16}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	y += 22
+
+	segW := (popW - 32 - float32(len(speeds)-1)*6) / float32(len(speeds))
+	for i, s := range speeds {
+		sr := winui.Rect{X: popX + 16 + float32(i)*(segW+6), Y: y, W: segW, H: 26}
+		active := absf(s-snap.Speed) < 0.04
+		a.drawPillButton(sr, fmt.Sprintf("%.2gx", s), -1, 11.5, a.getHover(fmt.Sprintf("pl:pop:spd:%d", i)), active, accent)
+		spd := s
+		a.registerHit(fmt.Sprintf("pl:pop:spd:%d", i), sr, true, func(_, _ float32) {
+			a.player.SetSpeed(spd)
+		})
+	}
 }
 
 func fmtDuration(sec float64) string {
