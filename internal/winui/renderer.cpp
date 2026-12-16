@@ -345,13 +345,21 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
     g_curArrow = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
     g_curHand  = LoadCursorW(NULL, MAKEINTRESOURCEW(32649));
 
+    HINSTANCE hInst = GetModuleHandleW(NULL);
+    HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+    HICON hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+    if (!hIconBig) hIconBig = LoadIconW(NULL, IDI_APPLICATION);
+    if (!hIconSm)  hIconSm  = hIconBig;
+
     WNDCLASSEXW wc = {0};
     wc.cbSize        = sizeof(wc);
     wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = WndProc;
-    wc.hInstance     = GetModuleHandleW(NULL);
+    wc.hInstance     = hInst;
+    wc.hIcon         = hIconBig;
+    wc.hIconSm       = hIconSm;
     wc.hCursor       = g_curArrow;
-    wc.hbrBackground = CreateSolidBrush(RGB(8, 10, 16));
+    wc.hbrBackground = CreateSolidBrush(RGB(10, 11, 15));
     wc.lpszClassName = L"WatchItCinemaWnd";
     RegisterClassExW(&wc);
 
@@ -363,9 +371,12 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT,
         width, height,
-        NULL, NULL, wc.hInstance, NULL
+        NULL, NULL, hInst, NULL
     );
     if (!g_hwnd) return 4;
+
+    SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIconBig);
+    SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSm);
 
     BOOL dark = TRUE;
     DwmSetWindowAttribute(g_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));

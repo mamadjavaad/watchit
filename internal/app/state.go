@@ -12,6 +12,7 @@ import (
 	"watchit/internal/model"
 	"watchit/internal/player"
 	"watchit/internal/scraper"
+	"watchit/internal/settings"
 	"watchit/internal/winui"
 )
 
@@ -38,6 +39,12 @@ type hitBox struct {
 	onClick func(x, y float32)
 }
 
+type rowRegion struct {
+	id        string
+	rect      winui.Rect
+	maxScroll float32
+}
+
 // App coordinates scraping, image caching, Fluent Direct2D UI rendering, and video playback.
 type App struct {
 	scraper  *scraper.Client
@@ -48,6 +55,11 @@ type App struct {
 	height   int
 	dpiScale float32
 
+	settings     settings.Settings
+	theme        ThemeState
+	settingsOpen bool
+	settingsAnim float32
+
 	view    ViewKind
 	history []navEntry
 
@@ -57,6 +69,7 @@ type App struct {
 	maxScrollY    float32
 	rowScrollX    map[string]float32
 	rowTargetX    map[string]float32
+	rowRegions    []rowRegion
 	lastFrameTime time.Time
 	spinAngle     float32
 
@@ -115,8 +128,11 @@ type App struct {
 
 // NewApp constructs the WatchIt application controller.
 func NewApp() *App {
+	cfg := settings.Load()
 	a := &App{
 		scraper:       scraper.NewClient(),
+		settings:      cfg,
+		theme:         resolveTheme(cfg),
 		rowScrollX:    make(map[string]float32),
 		rowTargetX:    make(map[string]float32),
 		hoverAnim:     make(map[string]float32),
@@ -125,8 +141,8 @@ func NewApp() *App {
 		folderErr:     make(map[string]string),
 		lastFrameTime: time.Now(),
 		heroAutoAt:    time.Now().Add(7 * time.Second),
-		width:         1320,
-		height:        820,
+		width:         1340,
+		height:        840,
 		dpiScale:      1.0,
 	}
 
@@ -148,7 +164,17 @@ func NewApp() *App {
 
 // Run launches the Win32/Direct2D window and blocks until closed.
 func (a *App) Run() int {
-	return winui.Run("WatchIt Cinema", 1320, 820, a)
+	return winui.Run("WatchIt Cinema", 1340, 840, a)
+}
+
+func (a *App) applySettings(s settings.Settings) {
+	a.settings = s
+	a.theme = resolveTheme(s)
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+	go func(copyS settings.Settings) {
+		_ = settings.Save(copyS)
+	}(s)
 }
 
 func (a *App) OnClose() {
@@ -344,6 +370,7 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 		a.pushHistory()
 	}
 	a.view = ViewPlayer
+	a.settingsOpen = false
 	a.playlist = items
 	a.playlistIdx = idx
 	a.lastVideoSeq = 0
@@ -401,11 +428,23 @@ func (a *App) goBack() {
 
 func (a *App) stepAnimations(dt float32) bool {
 	active := false
-	k := float32(1.0 - math.Exp(float64(-14.0*dt)))
+	k := float32(1.0 - math.Exp(float64(-15.0*dt)))
 	if k < 0.05 {
 		k = 0.05
 	} else if k > 1.0 {
 		k = 1.0
+	}
+
+	// Settings drawer slide animation
+	drawerTarget := float32(0)
+	if a.settingsOpen {
+		drawerTarget = 1
+	}
+	if math.Abs(float64(drawerTarget-a.settingsAnim)) > 0.01 {
+		a.settingsAnim += (drawerTarget - a.settingsAnim) * k
+		active = true
+	} else {
+		a.settingsAnim = drawerTarget
 	}
 
 	// Vertical scroll smoothing
@@ -435,7 +474,7 @@ func (a *App) stepAnimations(dt float32) bool {
 		}
 	}
 
-	// Hover glow interpolation
+	// Hover glow & card zoom interpolation
 	for id, cur := range a.hoverAnim {
 		target := float32(0)
 		if id == a.hoverID {
@@ -473,11 +512,11 @@ func (a *App) stepAnimations(dt float32) bool {
 	a.dataMu.Unlock()
 
 	if loading {
-		a.spinAngle += dt * 5.2
+		a.spinAngle += dt * 5.4
 		active = true
 	}
 
-	if a.view == ViewHome && heroCount > 1 && time.Now().After(a.heroAutoAt) {
+	if a.view == ViewHome && heroCount > 1 && !a.settingsOpen && time.Now().After(a.heroAutoAt) {
 		a.heroIdx = (a.heroIdx + 1) % heroCount
 		a.heroAutoAt = time.Now().Add(7 * time.Second)
 	}
@@ -485,7 +524,7 @@ func (a *App) stepAnimations(dt float32) bool {
 	if a.view == ViewPlayer {
 		snap := a.player.Snapshot()
 		if snap.State == player.StateLoading || snap.State == player.StatePlaying {
-			a.spinAngle += dt * 5.2
+			a.spinAngle += dt * 5.4
 			active = true
 		}
 		if time.Now().Before(a.osdVisibleUntil) {
@@ -514,6 +553,14 @@ func (a *App) registerHit(id string, r winui.Rect, cursor bool, onClick func(x, 
 	})
 }
 
+func (a *App) registerRowRegion(id string, r winui.Rect, maxScroll float32) {
+	a.rowRegions = append(a.rowRegions, rowRegion{
+		id:        id,
+		rect:      r,
+		maxScroll: maxScroll,
+	})
+}
+
 func (a *App) getHover(id string) float32 {
 	return a.hoverAnim[id]
 }
@@ -534,14 +581,14 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 
 	animMore := a.stepAnimations(dt)
 	a.hitBoxes = a.hitBoxes[:0]
+	a.rowRegions = a.rowRegions[:0]
 
 	winui.Clear(ColBg)
 
 	if a.view != ViewPlayer {
-		// Atmospheric cinema ambient glows in background
-		winui.DrawRadialGlow(float32(width)*0.18, 90, 420, 260, ColAccent, 0.07)
-		winui.DrawRadialGlow(float32(width)*0.82, 160, 460, 280, ColCyan, 0.06)
-		winui.DrawRadialGlow(float32(width)*0.52, float32(height)*0.85, 520, 320, ColViolet, 0.06)
+		// Subtle ambient accent atmosphere
+		a.drawScaledGlow(float32(width)*0.18, 120, 480, 260, a.theme.Preset.Glow, 0.06)
+		a.drawScaledGlow(float32(width)*0.84, 220, 480, 280, a.theme.Preset.Secondary, 0.05)
 	}
 
 	switch a.view {
@@ -558,22 +605,25 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 		a.renderPlayer()
 	}
 
+	if a.view != ViewPlayer && (a.settingsOpen || a.settingsAnim > 0.01) {
+		a.renderSettingsDrawer()
+	}
+
 	// Render transient toast notification
 	if a.toastMsg != "" && time.Now().Before(a.toastUntil) {
-		tw := winui.MeasureTextWidth(a.toastMsg, 13, 600) + 36
+		tw := winui.MeasureTextWidth(a.toastMsg, 13, 600) + 38
 		tr := winui.Rect{
 			X: (float32(width) - tw) * 0.5,
 			Y: float32(height) - 72,
 			W: tw,
 			H: 38,
 		}
-		winui.DrawRadialGlow(tr.X+tr.W*0.5, tr.Y+tr.H*0.5, tr.W*0.6, 36, ColAccent, 0.25)
-		winui.FillRoundedRect(tr, 19, ColGlassStrong)
-		winui.StrokeRoundedRect(tr, 19, 1.2, ColAccent.WithAlpha(0.75))
+		a.drawScaledGlow(tr.X+tr.W*0.5, tr.Y+tr.H*0.5, tr.W*0.6, 36, a.theme.Preset.Glow, 0.25)
+		winui.FillRoundedRect(tr, 19, ColDrawer)
+		winui.StrokeRoundedRect(tr, 19, 1.2, a.theme.Preset.Accent.WithAlpha(0.85))
 		winui.DrawText(a.toastMsg, tr, 13, 600, ColText, winui.AlignCenter, false, true)
 	}
 
-	// Update hover target cleanly after all hitboxes are laid out
 	a.updateHoverAt(a.pointerX, a.pointerY)
 	winui.SetAnimTimer(animMore)
 }
@@ -632,9 +682,14 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	a.pointerX = x
 	a.pointerY = y
 
-	// Mouse back button (XBUTTON1)
 	if button == 3 && down {
-		a.goBack()
+		if a.settingsOpen {
+			a.settingsOpen = false
+			winui.SetAnimTimer(true)
+			winui.RequestRedraw()
+		} else {
+			a.goBack()
+		}
 		return
 	}
 
@@ -652,9 +707,8 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 		a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
 	}
 
-	// Search bar focus management
 	wasFocused := a.searchFocused
-	if a.view != ViewPlayer && a.searchRect.Contains(x, y) {
+	if a.view != ViewPlayer && !a.settingsOpen && a.searchRect.Contains(x, y) {
 		a.searchFocused = true
 	} else {
 		a.searchFocused = false
@@ -672,7 +726,6 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 		}
 	}
 
-	// Clicking blank theater space toggles pause in player
 	if a.view == ViewPlayer {
 		a.player.TogglePause()
 	}
@@ -687,12 +740,28 @@ func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 		return
 	}
 
-	if shift {
-		// Horizontal scroll for hovered showcase row
-		a.targetScrollY -= delta * 70
-	} else {
-		a.targetScrollY -= delta * 88
+	if a.settingsOpen {
+		return
 	}
+
+	if shift && a.view == ViewHome {
+		for _, rr := range a.rowRegions {
+			if rr.rect.Contains(x, y) && rr.maxScroll > 0 {
+				t := a.rowTargetX[rr.id] - delta*140
+				if t < 0 {
+					t = 0
+				} else if t > rr.maxScroll {
+					t = rr.maxScroll
+				}
+				a.rowTargetX[rr.id] = t
+				winui.SetAnimTimer(true)
+				winui.RequestRedraw()
+				return
+			}
+		}
+	}
+
+	a.targetScrollY -= delta * 96
 	if a.targetScrollY < 0 {
 		a.targetScrollY = 0
 	}
@@ -732,8 +801,15 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		return
 	}
 
-	// Global search focus shortcut Ctrl+F or /
+	if a.settingsOpen && vk == winui.VKEscape {
+		a.settingsOpen = false
+		winui.SetAnimTimer(true)
+		winui.RequestRedraw()
+		return
+	}
+
 	if (ctrl && (vk == 'F' || vk == 'f')) || (!a.searchFocused && vk == 0xBF) {
+		a.settingsOpen = false
 		a.searchFocused = true
 		winui.SetAnimTimer(true)
 		winui.RequestRedraw()
@@ -809,7 +885,6 @@ func (a *App) OnChar(r rune) {
 	if r < 0x20 || r == 0x7F {
 		return
 	}
-	// Ignore '/' if it just opened search bar from empty state? No, keep normal typing clean.
 	a.searchQuery += string(r)
 	a.triggerSearch(false)
 	winui.RequestRedraw()
