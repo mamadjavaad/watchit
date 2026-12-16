@@ -4,6 +4,7 @@ package player
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
@@ -72,5 +73,78 @@ func TestFindFFmpegAndPlaySyntheticMedia(t *testing.T) {
 	snap := pl.Snapshot()
 	if snap.State != StateIdle {
 		t.Fatalf("expected StateIdle after Stop, got %v", snap.State)
+	}
+}
+
+func TestSoftSubtitlesStreaming(t *testing.T) {
+	ff, _, err := FindFFmpeg()
+	if err != nil {
+		t.Fatalf("FindFFmpeg failed: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	srtPath := filepath.Join(tmpDir, "subs.srt")
+	mkvPath := filepath.Join(tmpDir, "subbed.mkv")
+
+	srtBody := "1\n00:00:00,050 --> 00:00:01,400\nسلام دنیای سینما\n\n2\n00:00:01,600 --> 00:00:03,400\nتست زیرنویس دوم\n"
+	if err := os.WriteFile(srtPath, []byte(srtBody), 0o644); err != nil {
+		t.Fatalf("write srt: %v", err)
+	}
+
+	genCmd := exec.Command(
+		ff, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=3.6:size=320x180:rate=15",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=3.6",
+		"-i", srtPath,
+		"-c:v", "libx264", "-preset", "ultrafast",
+		"-c:a", "aac",
+		"-c:s", "srt",
+		"-metadata:s:s:0", "language=fas",
+		"-y", mkvPath,
+	)
+	genCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if out, gErr := genCmd.CombinedOutput(); gErr != nil {
+		t.Fatalf("generate subbed mkv failed: %v (%s)", gErr, string(out))
+	}
+
+	pl := New(nil, nil)
+	defer pl.Stop()
+	pl.SetVolume(0)
+	pl.Open(mkvPath, "Soft Sub Test")
+
+	var sawFirst bool
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.State == StateError {
+			t.Fatalf("player error: %s", snap.ErrorMsg)
+		}
+		if len(snap.SubTracks) == 1 && snap.SubIndex == 0 && snap.ActiveSub == "سلام دنیای سینما" {
+			sawFirst = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawFirst {
+		t.Fatalf("did not observe first soft subtitle cue; snapshot=%+v", pl.Snapshot())
+	}
+
+	// Seek into second cue and verify offset adjustment works
+	pl.Seek(1.8)
+	var sawSecond bool
+	deadline = time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.State == StateError {
+			t.Fatalf("player error after seek: %s", snap.ErrorMsg)
+		}
+		if snap.ActiveSub == "تست زیرنویس دوم" {
+			sawSecond = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawSecond {
+		t.Fatalf("did not observe second soft subtitle cue after seek; snapshot=%+v", pl.Snapshot())
 	}
 }

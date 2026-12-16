@@ -40,6 +40,9 @@ type Snapshot struct {
 	Speed       float64
 	AudioTracks []Track
 	AudioIndex  int
+	SubTracks   []Track
+	SubIndex    int
+	ActiveSub   string
 	VideoWidth  int
 	VideoHeight int
 	ErrorMsg    string
@@ -66,6 +69,8 @@ type Player struct {
 	muted        bool
 	speed        float64
 	audioIndex   int
+	subIndex     int
+	lastSubIndex int
 	maxWidth     int
 	errorMsg     string
 	glowR        float32
@@ -85,19 +90,25 @@ type Player struct {
 	frameH    int
 	frameSeq  uint64
 	lastSentQ uint64
+
+	// Soft-subtitle cue cache
+	subMu   sync.Mutex
+	subCues []SubtitleCue
 }
 
 // New creates a new Player. onFrame is called when a decoded BGRA frame is ready.
 func New(onFrame func(w, h int, bgra []byte), onState func()) *Player {
 	ff, fp, err := FindFFmpeg()
 	p := &Player{
-		ffmpegPath:  ff,
-		ffprobePath: fp,
-		onFrame:     onFrame,
-		onState:     onState,
-		volume:      0.85,
-		speed:       1.0,
-		maxWidth:    1280,
+		ffmpegPath:   ff,
+		ffprobePath:  fp,
+		onFrame:      onFrame,
+		onState:      onState,
+		volume:       0.85,
+		speed:        1.0,
+		subIndex:     -1,
+		lastSubIndex: -1,
+		maxWidth:     1280,
 		glowR:       0.59,
 		glowG:       0.95,
 		glowB:       0.03,
@@ -123,24 +134,28 @@ func (p *Player) SetMaxWidth(w int) {
 // Snapshot returns a thread-safe snapshot of current playback state.
 func (p *Player) Snapshot() Snapshot {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	var dur float64
-	var tracks []Track
+	var tracks, subTracks []Track
 	if p.info != nil {
 		dur = p.info.Duration
 		tracks = append([]Track(nil), p.info.AudioTracks...)
+		subTracks = append([]Track(nil), p.info.SubTracks...)
 	}
-	return Snapshot{
+	pos := p.position
+	subIdx := p.subIndex
+	snap := Snapshot{
 		State:       p.state,
 		Title:       p.title,
 		URL:         p.mediaURL,
-		Position:    p.position,
+		Position:    pos,
 		Duration:    dur,
 		Volume:      p.volume,
 		Muted:       p.muted,
 		Speed:       p.speed,
 		AudioTracks: tracks,
 		AudioIndex:  p.audioIndex,
+		SubTracks:   subTracks,
+		SubIndex:    subIdx,
 		VideoWidth:  p.frameW,
 		VideoHeight: p.frameH,
 		ErrorMsg:    p.errorMsg,
@@ -148,6 +163,36 @@ func (p *Player) Snapshot() Snapshot {
 		GlowG:       p.glowG,
 		GlowB:       p.glowB,
 	}
+	p.mu.Unlock()
+
+	if subIdx >= 0 && subIdx < len(subTracks) && !IsBitmapSubCodec(subTracks[subIdx].Codec) {
+		snap.ActiveSub = p.activeSubtitleAt(pos)
+	}
+	return snap
+}
+
+func (p *Player) activeSubtitleAt(pos float64) string {
+	p.subMu.Lock()
+	defer p.subMu.Unlock()
+	if len(p.subCues) == 0 {
+		return ""
+	}
+	var lines []string
+	for _, c := range p.subCues {
+		if pos >= c.Start && pos <= c.End {
+			dup := false
+			for _, ex := range lines {
+				if ex == c.Text {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				lines = append(lines, c.Text)
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // CopyLatestFrame copies the latest frame if its sequence exceeds lastSeq.
@@ -190,9 +235,14 @@ func (p *Player) Open(mediaURL, title string) {
 	p.position = 0
 	p.seekBase = 0
 	p.audioIndex = 0
+	p.subIndex = -1
+	p.lastSubIndex = -1
 	p.info = nil
 	p.errorMsg = ""
 	p.state = StateLoading
+	p.subMu.Lock()
+	p.subCues = p.subCues[:0]
+	p.subMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancelStream = cancel
 	done := make(chan struct{})
@@ -225,6 +275,9 @@ func (p *Player) Open(mediaURL, title string) {
 			return
 		}
 		p.info = info
+		defSub := PickDefaultSubTrack(info.SubTracks)
+		p.subIndex = defSub
+		p.lastSubIndex = defSub
 		p.mu.Unlock()
 
 		p.runStream(ctx, gen, 0)
@@ -265,6 +318,10 @@ func (p *Player) Stop() {
 	p.frameH = 0
 	p.frameSeq = 0
 	p.frameMu.Unlock()
+
+	p.subMu.Lock()
+	p.subCues = p.subCues[:0]
+	p.subMu.Unlock()
 }
 
 // TogglePause switches between Playing and Paused.
@@ -297,7 +354,7 @@ func (p *Player) TogglePause() {
 
 // Seek seeks to an absolute timestamp in seconds.
 func (p *Player) Seek(sec float64) {
-	p.restartAt(sec, nil, nil)
+	p.restartAt(sec, nil, nil, nil)
 }
 
 // SeekRelative seeks forward or backward by delta seconds.
@@ -313,7 +370,64 @@ func (p *Player) SetAudioTrack(relIdx int) {
 	p.mu.Lock()
 	pos := p.position
 	p.mu.Unlock()
-	p.restartAt(pos, &relIdx, nil)
+	p.restartAt(pos, &relIdx, nil, nil)
+}
+
+// SetSubtitleTrack switches active subtitle stream (-1 disables subtitles).
+func (p *Player) SetSubtitleTrack(relIdx int) {
+	p.mu.Lock()
+	if p.info == nil || p.mediaURL == "" {
+		p.mu.Unlock()
+		return
+	}
+	if relIdx < 0 {
+		wasBitmap := p.subIndex >= 0 && p.subIndex < len(p.info.SubTracks) && IsBitmapSubCodec(p.info.SubTracks[p.subIndex].Codec)
+		pos := p.position
+		p.subIndex = -1
+		p.mu.Unlock()
+		p.subMu.Lock()
+		p.subCues = p.subCues[:0]
+		p.subMu.Unlock()
+		if wasBitmap {
+			off := -1
+			p.restartAt(pos, nil, nil, &off)
+		} else {
+			p.notifyState()
+		}
+		return
+	}
+	if relIdx >= len(p.info.SubTracks) {
+		p.mu.Unlock()
+		return
+	}
+	p.lastSubIndex = relIdx
+	pos := p.position
+	p.mu.Unlock()
+	p.restartAt(pos, nil, nil, &relIdx)
+}
+
+// ToggleSubtitles toggles subtitles between Off and the previously active/default track.
+func (p *Player) ToggleSubtitles() bool {
+	p.mu.Lock()
+	if p.info == nil || len(p.info.SubTracks) == 0 {
+		p.mu.Unlock()
+		return false
+	}
+	if p.subIndex >= 0 {
+		p.mu.Unlock()
+		p.SetSubtitleTrack(-1)
+		return false
+	}
+	target := p.lastSubIndex
+	if target < 0 || target >= len(p.info.SubTracks) {
+		target = PickDefaultSubTrack(p.info.SubTracks)
+	}
+	p.mu.Unlock()
+	if target >= 0 {
+		p.SetSubtitleTrack(target)
+		return true
+	}
+	return false
 }
 
 // SetSpeed changes playback speed (0.75 .. 2.0) and restarts stream from current position.
@@ -326,7 +440,7 @@ func (p *Player) SetSpeed(speed float64) {
 	p.mu.Lock()
 	pos := p.position
 	p.mu.Unlock()
-	p.restartAt(pos, nil, &speed)
+	p.restartAt(pos, nil, &speed, nil)
 }
 
 // SetVolume updates playback volume [0, 1].
@@ -363,7 +477,7 @@ func (p *Player) ToggleMute() {
 	p.notifyState()
 }
 
-func (p *Player) restartAt(sec float64, newAudioIdx *int, newSpeed *float64) {
+func (p *Player) restartAt(sec float64, newAudioIdx *int, newSpeed *float64, newSubIdx *int) {
 	p.mu.Lock()
 	if p.info == nil || p.mediaURL == "" {
 		p.mu.Unlock()
@@ -380,6 +494,14 @@ func (p *Player) restartAt(sec float64, newAudioIdx *int, newSpeed *float64) {
 	}
 	if newSpeed != nil {
 		p.speed = *newSpeed
+	}
+	if newSubIdx != nil {
+		if *newSubIdx < 0 {
+			p.subIndex = -1
+		} else if *newSubIdx < len(p.info.SubTracks) {
+			p.subIndex = *newSubIdx
+			p.lastSubIndex = *newSubIdx
+		}
 	}
 
 	p.sessionGen++
@@ -428,14 +550,22 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	info := p.info
 	mediaURL := p.mediaURL
 	audioIdx := p.audioIndex
+	subIdx := p.subIndex
 	speed := p.speed
 	maxW := p.maxWidth
 	vol := p.volume
 	muted := p.muted
 	p.mu.Unlock()
 
+	p.subMu.Lock()
+	p.subCues = p.subCues[:0]
+	p.subMu.Unlock()
+
 	targetW, targetH := computeScaledDims(info.Width, info.Height, maxW)
 	hasAudio := len(info.AudioTracks) > 0
+	hasSub := subIdx >= 0 && subIdx < len(info.SubTracks)
+	isBitmapSub := hasSub && IsBitmapSubCodec(info.SubTracks[subIdx].Codec)
+	hasTextSub := hasSub && !isBitmapSub
 
 	var ln net.Listener
 	var wo *WaveOut
@@ -467,6 +597,17 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		}
 	}
 
+	var subLn net.Listener
+	var subPort int
+	if hasTextSub {
+		if sLn, sErr := net.Listen("tcp", "127.0.0.1:0"); sErr == nil {
+			subLn = sLn
+			subPort = sLn.Addr().(*net.TCPAddr).Port
+		} else {
+			hasTextSub = false
+		}
+	}
+
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
 	}
@@ -484,18 +625,33 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	}
 	args = append(args, "-i", mediaURL)
 
-	// Video output to stdout
-	vf := fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", targetW, targetH)
-	if speed != 1.0 {
-		vf += fmt.Sprintf(",setpts=%.4f*PTS", 1.0/speed)
+	// Video output to stdout (overlay bitmap subtitles directly if selected)
+	if isBitmapSub {
+		fc := fmt.Sprintf("[0:v:0][0:s:%d]overlay,scale=%d:%d:flags=fast_bilinear", subIdx, targetW, targetH)
+		if speed != 1.0 {
+			fc += fmt.Sprintf(",setpts=%.4f*PTS", 1.0/speed)
+		}
+		fc += "[v]"
+		args = append(args,
+			"-filter_complex", fc,
+			"-map", "[v]",
+			"-f", "rawvideo",
+			"-pix_fmt", "bgra",
+			"pipe:1",
+		)
+	} else {
+		vf := fmt.Sprintf("scale=%d:%d:flags=fast_bilinear", targetW, targetH)
+		if speed != 1.0 {
+			vf += fmt.Sprintf(",setpts=%.4f*PTS", 1.0/speed)
+		}
+		args = append(args,
+			"-map", "0:v:0",
+			"-vf", vf,
+			"-f", "rawvideo",
+			"-pix_fmt", "bgra",
+			"pipe:1",
+		)
 	}
-	args = append(args,
-		"-map", "0:v:0",
-		"-vf", vf,
-		"-f", "rawvideo",
-		"-pix_fmt", "bgra",
-		"pipe:1",
-	)
 
 	if hasAudio {
 		if audioIdx >= len(info.AudioTracks) {
@@ -515,6 +671,16 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		)
 	}
 
+	if hasTextSub {
+		args = append(args,
+			"-map", fmt.Sprintf("0:s:%d", subIdx),
+			"-c:s", "srt",
+			"-flush_packets", "1",
+			"-f", "srt",
+			fmt.Sprintf("tcp://127.0.0.1:%d", subPort),
+		)
+	}
+
 	cmd := exec.CommandContext(ctx, p.ffmpegPath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	stdout, err := cmd.StdoutPipe()
@@ -524,6 +690,9 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		}
 		if ln != nil {
 			_ = ln.Close()
+		}
+		if subLn != nil {
+			_ = subLn.Close()
 		}
 		p.failSession(gen, err)
 		return
@@ -538,15 +707,21 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		if ln != nil {
 			_ = ln.Close()
 		}
+		if subLn != nil {
+			_ = subLn.Close()
+		}
 		p.failSession(gen, err)
 		return
 	}
 
-	// Ensure listener closes when context cancels so Accept never hangs.
+	// Ensure listeners close when context cancels so Accept never hangs.
 	go func() {
 		<-ctx.Done()
 		if ln != nil {
 			_ = ln.Close()
+		}
+		if subLn != nil {
+			_ = subLn.Close()
 		}
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
@@ -575,6 +750,45 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 					break
 				}
 			}
+		}()
+	}
+
+	var subWG sync.WaitGroup
+	if hasTextSub && subLn != nil {
+		subWG.Add(1)
+		go func() {
+			defer subWG.Done()
+			conn, accErr := subLn.Accept()
+			_ = subLn.Close()
+			if accErr != nil {
+				return
+			}
+			defer conn.Close()
+
+			ParseSRTStream(conn, seekSec, func(cue SubtitleCue) {
+				if ctx.Err() != nil {
+					return
+				}
+				p.mu.Lock()
+				curPos := p.position
+				sameGen := p.sessionGen == gen
+				p.mu.Unlock()
+				if !sameGen {
+					return
+				}
+				p.subMu.Lock()
+				// Prune cues well in the past to keep slice bounded on long movies
+				keepFrom := 0
+				for keepFrom < len(p.subCues) && p.subCues[keepFrom].End < curPos-10 {
+					keepFrom++
+				}
+				if keepFrom > 32 {
+					p.subCues = append([]SubtitleCue(nil), p.subCues[keepFrom:]...)
+				}
+				p.subCues = append(p.subCues, cue)
+				p.subMu.Unlock()
+				p.notifyState()
+			})
 		}()
 	}
 
@@ -682,7 +896,11 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	if subLn != nil {
+		_ = subLn.Close()
+	}
 	audioWG.Wait()
+	subWG.Wait()
 
 	if wo != nil {
 		wo.Close()

@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
 	"watchit/internal/player"
 	"watchit/internal/winui"
@@ -59,6 +60,10 @@ func (a *App) renderPlayer() {
 		time.Now().Before(a.osdVisibleUntil) ||
 		a.draggingSeek || a.draggingVol ||
 		a.pointerY > h-120 || a.pointerY < 72
+
+	if snap.ActiveSub != "" {
+		a.renderSubtitleOverlay(snap.ActiveSub, w, h, showOSD)
+	}
 
 	if !showOSD {
 		return
@@ -234,21 +239,109 @@ func (a *App) renderPlayer() {
 	}
 }
 
+func (a *App) renderSubtitleOverlay(text string, w, h float32, showOSD bool) {
+	fontSize := float32(22)
+	if winui.IsFullscreen() || w >= 1600 {
+		fontSize = 26
+	}
+	maxTextW := w - 120
+	if maxTextW > 960 {
+		maxTextW = 960
+	}
+	if maxTextW < 260 {
+		maxTextW = 260
+	}
+
+	// Measure tight horizontal width across lines so the dark cinema pill hugs the text cleanly
+	maxLineW := float32(0)
+	for _, ln := range strings.Split(text, "\n") {
+		lw := winui.MeasureTextWidth(ln, fontSize, 600)
+		if lw > maxLineW {
+			maxLineW = lw
+		}
+	}
+	if maxLineW > maxTextW {
+		maxLineW = maxTextW
+	}
+	if maxLineW < 60 {
+		maxLineW = 60
+	}
+
+	textH := winui.MeasureTextHeight(text, maxTextW, fontSize, 600, true)
+	if textH < fontSize*1.4 {
+		textH = fontSize * 1.4
+	}
+
+	padX := float32(22)
+	padY := float32(10)
+	boxW := maxLineW + padX*2
+	boxH := textH + padY*2
+	bottomMargin := float32(38)
+	if showOSD {
+		bottomMargin = 122
+	}
+
+	boxX := (w - boxW) * 0.5
+	boxY := h - bottomMargin - boxH
+	if boxY < 40 {
+		boxY = 40
+	}
+	boxR := winui.Rect{X: boxX, Y: boxY, W: boxW, H: boxH}
+	winui.FillRoundedRect(boxR, 10, winui.RGBA(0, 0, 0, 0.72))
+
+	textR := winui.Rect{X: boxX + padX, Y: boxY + padY, W: maxLineW, H: textH + 2}
+	shadowR := winui.Rect{X: textR.X, Y: textR.Y + 1.5, W: textR.W, H: textR.H}
+	winui.DrawText(text, shadowR, fontSize, 600, winui.RGBA(0, 0, 0, 0.88), winui.AlignCenter, winui.VAlignCenter, true, true)
+	winui.DrawText(text, textR, fontSize, 600, winui.RGBA(255, 255, 255, 0.98), winui.AlignCenter, winui.VAlignCenter, true, true)
+}
+
+func formatTrackLabel(trk player.Track, prefix string, idx int) string {
+	title := strings.TrimSpace(trk.Title)
+	lang := strings.TrimSpace(trk.Language)
+	switch {
+	case title != "" && lang != "":
+		return fmt.Sprintf("%s (%s)", title, lang)
+	case title != "":
+		return title
+	case lang != "":
+		return fmt.Sprintf("%s %d (%s)", prefix, idx+1, lang)
+	default:
+		return fmt.Sprintf("%s %d", prefix, idx+1)
+	}
+}
+
 func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
 	accent := a.theme.Preset.Accent
-	popW := float32(256)
+	popW := float32(280)
 	speeds := []float64{0.75, 1.0, 1.25, 1.5, 2.0}
 
-	audioRows := len(snap.AudioTracks)
+	subList := snap.SubTracks
+	if len(subList) > 6 {
+		subList = subList[:6]
+	}
+	subRows := 1 + len(subList) // "Off" + each subtitle track
+	if len(snap.SubTracks) == 0 {
+		subRows = 1
+	}
+
+	audList := snap.AudioTracks
+	if len(audList) > 5 {
+		audList = audList[:5]
+	}
+	audioRows := len(audList)
 	if audioRows == 0 {
 		audioRows = 1
 	}
-	popH := float32(46) + float32(audioRows)*34 + float32(58)
+
+	popH := float32(36) + float32(subRows)*32 + float32(44) + float32(audioRows)*32 + float32(68)
 	popX := rightEdgeX - popW
 	if popX < 24 {
 		popX = 24
 	}
 	popY := bottomY - popH
+	if popY < 16 {
+		popY = 16
+	}
 	popR := winui.Rect{X: popX, Y: popY, W: popW, H: popH}
 
 	winui.FillRoundedRect(popR, 14, ColDrawer)
@@ -256,24 +349,77 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	a.registerHit("pl:pop", popR, false, func(_, _ float32) {})
 
 	y := popY + 14
+
+	// 1. SUBTITLES section
+	winui.DrawText("SUBTITLES (C)", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	y += 22
+
+	if len(snap.SubTracks) == 0 {
+		winui.DrawText("No embedded subtitles", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		y += 32
+	} else {
+		// Off row
+		offR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 28}
+		offHov := a.getHover("pl:pop:sub:off")
+		offActive := snap.SubIndex < 0
+		if offActive || offHov > 0.05 {
+			bg := winui.RGBA(255, 255, 255, 0.08*offHov)
+			if offActive {
+				bg = accent.WithAlpha(0.18)
+			}
+			winui.FillRoundedRect(offR, 8, bg)
+		}
+		if offActive {
+			winui.DrawIcon(winui.IconCheck, offR.X+16, offR.Y+14, 12, 2.0, accent)
+		}
+		winui.DrawText("Off", winui.Rect{X: offR.X + 32, Y: offR.Y, W: offR.W - 40, H: 28}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
+		a.registerHit("pl:pop:sub:off", offR, true, func(_, _ float32) {
+			a.player.SetSubtitleTrack(-1)
+			a.trackMenuOpen = false
+		})
+		y += 32
+
+		for i, trk := range subList {
+			lbl := formatTrackLabel(trk, "Subtitle", i)
+			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 28}
+			rowID := fmt.Sprintf("pl:pop:sub:%d", i)
+			hov := a.getHover(rowID)
+			active := i == snap.SubIndex
+			if active || hov > 0.05 {
+				bg := winui.RGBA(255, 255, 255, 0.08*hov)
+				if active {
+					bg = accent.WithAlpha(0.18)
+				}
+				winui.FillRoundedRect(rowR, 8, bg)
+			}
+			if active {
+				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+14, 12, 2.0, accent)
+			}
+			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 28}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+			idx := i
+			a.registerHit(rowID, rowR, true, func(_, _ float32) {
+				a.player.SetSubtitleTrack(idx)
+				a.trackMenuOpen = false
+			})
+			y += 32
+		}
+	}
+
+	y += 6
+	winui.FillRect(winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 1}, ColBorder)
+	y += 10
+
+	// 2. AUDIO TRACKS section
 	winui.DrawText("AUDIO TRACKS", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
 	y += 22
 
-	if len(snap.AudioTracks) == 0 {
-		winui.DrawText("Default Audio", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 30}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
-		y += 34
+	if len(audList) == 0 {
+		winui.DrawText("Default Audio", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		y += 32
 	} else {
-		for i, trk := range snap.AudioTracks {
-			lbl := trk.Title
-			if lbl == "" {
-				lbl = trk.Language
-			}
-			if lbl == "" {
-				lbl = fmt.Sprintf("Audio Track %d", i+1)
-			} else if trk.Language != "" && trk.Title != "" {
-				lbl = trk.Title + " (" + trk.Language + ")"
-			}
-			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 30}
+		for i, trk := range audList {
+			lbl := formatTrackLabel(trk, "Audio Track", i)
+			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 28}
 			rowID := fmt.Sprintf("pl:pop:aud:%d", i)
 			hov := a.getHover(rowID)
 			active := i == snap.AudioIndex
@@ -285,15 +431,15 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 				winui.FillRoundedRect(rowR, 8, bg)
 			}
 			if active {
-				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+15, 12, 2.0, accent)
+				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+14, 12, 2.0, accent)
 			}
-			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 30}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 28}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
 			idx := i
 			a.registerHit(rowID, rowR, true, func(_, _ float32) {
 				a.player.SetAudioTrack(idx)
 				a.trackMenuOpen = false
 			})
-			y += 34
+			y += 32
 		}
 	}
 

@@ -794,6 +794,16 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 			a.player.SetVolume(a.player.Snapshot().Volume - 0.08)
 		case 'M', 'm':
 			a.player.ToggleMute()
+		case 'C', 'c', 'S', 's':
+			if len(a.player.Snapshot().SubTracks) > 0 {
+				if a.player.ToggleSubtitles() {
+					a.showToast("Subtitles: On")
+				} else {
+					a.showToast("Subtitles: Off")
+				}
+			} else {
+				a.showToast("No embedded subtitles in this stream")
+			}
 		case 'F', 'f', winui.VKF11:
 			winui.ToggleFullscreen()
 		case winui.VKEscape:
