@@ -114,6 +114,16 @@ type Handler interface {
 // Run creates the native Win32/Direct2D window and runs the message loop until closed.
 func Run(title string, width, height int, h Handler) int {
 	activeHandler = h
+	if paths := preparePersianFonts(); len(paths) > 0 {
+		cPaths := make([]*C.char, len(paths))
+		for i, p := range paths {
+			cPaths[i] = C.CString(p)
+		}
+		C.wi_load_persian_fonts(&cPaths[0], C.int(len(cPaths)))
+		for _, cp := range cPaths {
+			C.free(unsafe.Pointer(cp))
+		}
+	}
 	ctitle := C.CString(title)
 	defer C.free(unsafe.Pointer(ctitle))
 	return int(C.wi_init_and_run(ctitle, C.int(width), C.int(height)))

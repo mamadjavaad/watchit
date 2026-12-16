@@ -68,9 +68,8 @@ func (a *App) renderHome() {
 		heroHover := a.getHover("home:hero")
 
 		if heroR.Y+heroR.H > -80 && heroR.Y < h+80 {
-			// Soft ambient cinema glow radiating behind the inset rounded card (Ref #1)
+			// Soft ambient cinema glow radiating behind the inset rounded card
 			a.drawScaledGlow(heroR.X+heroR.W*0.30, heroR.Y+heroR.H*0.58, heroR.W*0.55, heroH*0.72, a.theme.Preset.Glow, 0.20+0.06*heroHover)
-			a.drawScaledGlow(heroR.X+heroR.W*0.72, heroR.Y+heroR.H*0.42, heroR.W*0.45, heroH*0.65, a.theme.Preset.Secondary, 0.12)
 
 			a.drawCachedImage(hero.BannerURL, heroR, 20, true, 1.0)
 
@@ -253,11 +252,7 @@ func (a *App) renderMediaCard(id string, card model.MediaCard, x, y, cardW, card
 	hitR := winui.Rect{X: x, Y: y, W: cardW, H: cardH + 54}
 
 	if hov > 0.02 {
-		glowCol := a.theme.Preset.Glow
-		if card.Type == "series" {
-			glowCol = a.theme.Preset.Secondary
-		}
-		a.drawScaledGlow(posterR.X+dw*0.5, posterR.Y+dh*0.5, dw*0.70, dh*0.60, glowCol, 0.24*hov)
+		a.drawScaledGlow(posterR.X+dw*0.5, posterR.Y+dh*0.5, dw*0.70, dh*0.60, a.theme.Preset.Glow, 0.24*hov)
 	}
 
 	a.drawCachedImage(card.PosterURL, posterR, 12, true, 1.0)
@@ -270,9 +265,6 @@ func (a *App) renderMediaCard(id string, card model.MediaCard, x, y, cardW, card
 	)
 
 	strokeCol := lerpColor(ColBorder, accent.WithAlpha(0.85), hov)
-	if card.Type == "series" {
-		strokeCol = lerpColor(ColBorder, a.theme.Preset.Secondary.WithAlpha(0.85), hov)
-	}
 	winui.StrokeRoundedRect(posterR, 12, 1.0+0.6*hov, strokeCol)
 
 	if hov > 0.08 {
@@ -286,10 +278,10 @@ func (a *App) renderMediaCard(id string, card model.MediaCard, x, y, cardW, card
 	bx := posterR.X + 8
 	by := posterR.Y + 8
 	if card.IsDubbed {
-		bx += drawBadge(bx, by, "دوبله", winui.RGBA(15, 15, 18, 0.82), accent, 10) + 5
+		bx += drawBadge(bx, by, "دوبله", winui.RGBA(15, 15, 18, 0.82), ColText, 10) + 5
 	}
 	if card.IsHardsub {
-		drawBadge(bx, by, "زیرنویس", winui.RGBA(15, 15, 18, 0.82), a.theme.Preset.Secondary, 10)
+		drawBadge(bx, by, "زیرنویس", winui.RGBA(15, 15, 18, 0.82), ColTextMuted, 10)
 	}
 	if card.Rating != "" {
 		drawBadge(posterR.X+8, posterR.Y+dh-30, "★ "+card.Rating, winui.RGBA(15, 15, 18, 0.86), ColGold, 10)

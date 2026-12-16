@@ -46,6 +46,9 @@ static ID2D1StrokeStyle*       g_roundStroke = NULL;
 static ID2D1HwndRenderTarget*  g_rt          = NULL;
 static ID2D1SolidColorBrush*   g_solidBrush = NULL;
 static IDWriteFactory*         g_dwFactory  = NULL;
+static IDWriteFontCollection*  g_persianFonts = NULL;
+static IDWriteFontCollectionLoader* g_fontLoader = NULL;
+static std::vector<std::wstring> g_fontFiles;
 static IWICImagingFactory*     g_wicFactory = NULL;
 static ID2D1Layer*             g_clipLayers[4] = {NULL, NULL, NULL, NULL};
 static int                     g_clipDepth  = 0;
@@ -73,6 +76,130 @@ static inline void SafeRelease(T*& p) {
     if (p) {
         p->Release();
         p = NULL;
+    }
+}
+
+class LocalFontFileEnumerator : public IDWriteFontFileEnumerator {
+public:
+    LocalFontFileEnumerator(IDWriteFactory* factory, const std::vector<std::wstring>& files)
+        : m_ref(1), m_factory(factory), m_files(files), m_nextIdx(0), m_curFile(NULL) {
+        if (m_factory) m_factory->AddRef();
+    }
+    virtual ~LocalFontFileEnumerator() {
+        SafeRelease(m_curFile);
+        SafeRelease(m_factory);
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteFontFileEnumerator)) {
+            *ppv = static_cast<IDWriteFontFileEnumerator*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return (ULONG)InterlockedIncrement(&m_ref);
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = (ULONG)InterlockedDecrement(&m_ref);
+        if (n == 0) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE MoveNext(BOOL* hasCurrentFile) override {
+        if (!hasCurrentFile) return E_POINTER;
+        SafeRelease(m_curFile);
+        if (m_nextIdx >= m_files.size() || !m_factory) {
+            *hasCurrentFile = FALSE;
+            return S_OK;
+        }
+        HRESULT hr = m_factory->CreateFontFileReference(m_files[m_nextIdx].c_str(), NULL, &m_curFile);
+        m_nextIdx++;
+        *hasCurrentFile = SUCCEEDED(hr) && m_curFile != NULL ? TRUE : FALSE;
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentFontFile(IDWriteFontFile** fontFile) override {
+        if (!fontFile) return E_POINTER;
+        if (!m_curFile) {
+            *fontFile = NULL;
+            return E_FAIL;
+        }
+        m_curFile->AddRef();
+        *fontFile = m_curFile;
+        return S_OK;
+    }
+private:
+    LONG m_ref;
+    IDWriteFactory* m_factory;
+    std::vector<std::wstring> m_files;
+    size_t m_nextIdx;
+    IDWriteFontFile* m_curFile;
+};
+
+class LocalFontCollectionLoader : public IDWriteFontCollectionLoader {
+public:
+    LocalFontCollectionLoader() : m_ref(1) {}
+    virtual ~LocalFontCollectionLoader() {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteFontCollectionLoader)) {
+            *ppv = static_cast<IDWriteFontCollectionLoader*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return (ULONG)InterlockedIncrement(&m_ref);
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = (ULONG)InterlockedDecrement(&m_ref);
+        if (n == 0) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE CreateEnumeratorFromKey(
+        IDWriteFactory* factory,
+        void const* /*collectionKey*/,
+        UINT32 /*collectionKeySize*/,
+        IDWriteFontFileEnumerator** fontFileEnumerator
+    ) override {
+        if (!fontFileEnumerator) return E_POINTER;
+        *fontFileEnumerator = new LocalFontFileEnumerator(factory, g_fontFiles);
+        return *fontFileEnumerator ? S_OK : E_OUTOFMEMORY;
+    }
+private:
+    LONG m_ref;
+};
+
+static std::wstring Utf8ToWide(const char* s);
+
+static void InitPersianFontCollection() {
+    if (!g_dwFactory || g_fontFiles.empty() || g_persianFonts) return;
+    if (!g_fontLoader) {
+        g_fontLoader = new LocalFontCollectionLoader();
+        if (FAILED(g_dwFactory->RegisterFontCollectionLoader(g_fontLoader))) {
+            SafeRelease(g_fontLoader);
+            return;
+        }
+    }
+    static const UINT32 kFontKey = 1;
+    g_dwFactory->CreateCustomFontCollection(g_fontLoader, &kFontKey, sizeof(kFontKey), &g_persianFonts);
+}
+
+void wi_load_persian_fonts(const char** paths, int count) {
+    g_fontFiles.clear();
+    if (paths && count > 0) {
+        for (int i = 0; i < count; i++) {
+            if (paths[i] && *paths[i]) {
+                std::wstring ws = Utf8ToWide(paths[i]);
+                if (!ws.empty()) g_fontFiles.push_back(ws);
+            }
+        }
+    }
+    if (g_dwFactory) {
+        InitPersianFontCollection();
     }
 }
 
@@ -348,6 +475,7 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&g_dwFactory))) {
         return 2;
     }
+    InitPersianFontCollection();
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wicFactory)))) {
         return 3;
     }
@@ -403,6 +531,11 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
         DispatchMessageW(&msg);
     }
 
+    if (g_dwFactory && g_fontLoader) {
+        g_dwFactory->UnregisterFontCollectionLoader(g_fontLoader);
+    }
+    SafeRelease(g_persianFonts);
+    SafeRelease(g_fontLoader);
     SafeRelease(g_roundStroke);
     SafeRelease(g_wicFactory);
     SafeRelease(g_dwFactory);
@@ -935,14 +1068,23 @@ static IDWriteTextLayout* BuildTextLayout(const std::wstring& ws, float maxW, fl
     else if (weight >= 600) fw = DWRITE_FONT_WEIGHT_SEMI_BOLD;
     else if (weight >= 500) fw = DWRITE_FONT_WEIGHT_MEDIUM;
 
+    bool isRTL = HasRTLChars(ws);
     IDWriteTextFormat* fmt = NULL;
-    if (FAILED(g_dwFactory->CreateTextFormat(
-            L"Segoe UI", NULL, fw, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            fontSize, L"en-US", &fmt))) {
-        return NULL;
+    if (isRTL && g_persianFonts != NULL) {
+        g_dwFactory->CreateTextFormat(
+            L"Vazirmatn", g_persianFonts, fw, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            fontSize, L"fa-IR", &fmt
+        );
+    }
+    if (!fmt) {
+        if (FAILED(g_dwFactory->CreateTextFormat(
+                L"Segoe UI", NULL, fw, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                fontSize, L"en-US", &fmt))) {
+            return NULL;
+        }
     }
 
-    if (autoRTL && HasRTLChars(ws)) {
+    if (autoRTL && isRTL) {
         fmt->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
     } else {
         fmt->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
@@ -958,7 +1100,9 @@ static IDWriteTextLayout* BuildTextLayout(const std::wstring& ws, float maxW, fl
 
     fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     if (wrap) {
-        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, fontSize * 1.48f, fontSize * 1.15f);
+        float mul = isRTL ? 1.58f : 1.48f;
+        float base = isRTL ? 1.20f : 1.15f;
+        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, fontSize * mul, fontSize * base);
     }
 
     if (!wrap) {

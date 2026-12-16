@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 // Window lifecycle
+void wi_load_persian_fonts(const char** paths, int count);
 int  wi_init_and_run(const char* title_utf8, int width, int height);
 void wi_request_redraw(void);
 void wi_post_wake(void);
