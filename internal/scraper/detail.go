@@ -22,6 +22,11 @@ var (
 	reCountryBlock   = regexp.MustCompile(`(?is)کشور سازنده\s*:?\s*</span>\s*(.*?)</div>`)
 	reHandleDownload = regexp.MustCompile(`handleDownloadClick\(\s*['"]([^'"]+)['"]`)
 	reBtnBadge       = regexp.MustCompile(`(?is)<span[^>]*class="[^"]*btn-lighten[^"]*"[^>]*>(.*?)</span>`)
+	rePersonBgURL    = regexp.MustCompile(`(?i)background-image\s*:\s*url\(\s*['"]?([^)'"]+)['"]?\s*\)`)
+	rePersonName     = regexp.MustCompile(`(?is)<div[^>]*class="[^"]*person-name[^"]*"[^>]*>(.*?)</div>`)
+	rePersonRole     = regexp.MustCompile(`(?is)<div[^>]*class="[^"]*person-role[^"]*"[^>]*>(.*?)</div>`)
+	reH3Any          = regexp.MustCompile(`(?is)<h3[^>]*>(.*?)</h3>`)
+	reRelatedTitle   = regexp.MustCompile(`(?is)<h[2-5][^>]*id="related-posts-title"[^>]*>(.*?)</h[2-5]>`)
 )
 
 // FetchDetail fetches and extracts banner, plot, metadata, and #downloads from a movie/series page.
@@ -128,32 +133,112 @@ func (c *Client) ParseDetail(pageURL, htmlDoc string) *model.MediaDetail {
 		detail.Country = cleanText(m[1])
 	}
 
+	// Cast (بازیگران) & Directors (کارگردان)
+	c.parsePersons(intro, detail)
+
 	// Parse #downloads section
 	dlSec := extractTagByID(htmlDoc, "section", "downloads")
-	if dlSec == "" {
-		return detail
-	}
+	if dlSec != "" {
+		// Note: legacy series sometimes place <div class="download-season"> right after </section>,
+		// or inside <section id="downloads">. Check both #downloads and trailing sibling download-season blocks.
+		dlScope := dlSec
+		if strings.Contains(htmlDoc, `class="download-season`) && !strings.Contains(dlSec, `class="download-season`) {
+			if secIdx := strings.Index(htmlDoc, `id="downloads"`); secIdx >= 0 {
+				dlScope = htmlDoc[secIdx:]
+			}
+		}
 
-	// Note: legacy series sometimes place <div class="download-season"> right after </section>,
-	// or inside <section id="downloads">. Check both #downloads and trailing sibling download-season blocks.
-	dlScope := dlSec
-	if strings.Contains(htmlDoc, `class="download-season`) && !strings.Contains(dlSec, `class="download-season`) {
-		if secIdx := strings.Index(htmlDoc, `id="downloads"`); secIdx >= 0 {
-			dlScope = htmlDoc[secIdx:]
+		if strings.Contains(dlScope, `class="download-season`) {
+			detail.IsSeries = true
+			detail.Seasons = c.parseSeriesDownloads(dlScope)
+			if len(detail.Seasons) > 0 {
+				detail.Seasons[0].Expanded = true
+			}
+		} else {
+			detail.MovieGroups = c.parseDownloadLists(dlScope)
 		}
 	}
 
-	if strings.Contains(dlScope, `class="download-season`) {
-		detail.IsSeries = true
-		detail.Seasons = c.parseSeriesDownloads(dlScope)
-		if len(detail.Seasons) > 0 {
-			detail.Seasons[0].Expanded = true
+	// Suggested / Related items (پیشنهادی)
+	if relSec := extractTagByID(htmlDoc, "section", "related-posts"); relSec != "" {
+		if tm := reRelatedTitle.FindStringSubmatch(relSec); len(tm) > 1 {
+			detail.RelatedTitle = cleanText(tm[1])
 		}
-	} else {
-		detail.MovieGroups = c.parseDownloadLists(dlScope)
+		if detail.RelatedTitle == "" {
+			detail.RelatedTitle = "پیشنهادی"
+		}
+		lowerRel := strings.ToLower(relSec)
+		search := 0
+		for {
+			idx := strings.Index(lowerRel[search:], "<article")
+			if idx < 0 {
+				break
+			}
+			pos := search + idx
+			artHTML, endPos := findBalancedTag(relSec, pos, "article")
+			if card, ok := c.parseEntryCard(artHTML); ok {
+				detail.Related = append(detail.Related, card)
+			}
+			if endPos > pos {
+				search = endPos
+			} else {
+				search = pos + 8
+			}
+		}
 	}
 
 	return detail
+}
+
+func (c *Client) parsePersons(intro string, detail *model.MediaDetail) {
+	lower := strings.ToLower(intro)
+	search := 0
+	for {
+		idx := strings.Index(lower[search:], `class="persons-list"`)
+		if idx < 0 {
+			break
+		}
+		divStart := strings.LastIndex(lower[:search+idx], "<div")
+		if divStart < 0 {
+			break
+		}
+		listBlock, endPos := findBalancedTag(intro, divStart, "div")
+		heading := ""
+		if hm := reH3Any.FindStringSubmatch(listBlock); len(hm) > 1 {
+			heading = cleanText(hm[1])
+		}
+
+		var people []model.Person
+		for _, aMatch := range reAnchorTag.FindAllString(listBlock, -1) {
+			openA := reOpenAnchor.FindString(aMatch)
+			var p model.Person
+			p.URL = c.ResolvePageURL(extractAttr(openA, "href"))
+			if nm := rePersonName.FindStringSubmatch(aMatch); len(nm) > 1 {
+				p.Name = cleanText(nm[1])
+			}
+			if rm := rePersonRole.FindStringSubmatch(aMatch); len(rm) > 1 {
+				p.Role = cleanText(rm[1])
+			}
+			if bm := rePersonBgURL.FindStringSubmatch(aMatch); len(bm) > 1 {
+				p.PhotoURL = c.ResolveImageURL(bm[1])
+			}
+			if p.Name != "" {
+				people = append(people, p)
+			}
+		}
+
+		if strings.Contains(heading, "کارگردان") {
+			detail.Directors = append(detail.Directors, people...)
+		} else {
+			detail.Cast = append(detail.Cast, people...)
+		}
+
+		if endPos > divStart {
+			search = endPos
+		} else {
+			search += idx + 20
+		}
+	}
 }
 
 func (c *Client) parseSeriesDownloads(scope string) []model.SeasonBlock {

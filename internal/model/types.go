@@ -79,7 +79,15 @@ type SeasonBlock struct {
 	Expanded    bool
 }
 
-// MediaDetail holds the extracted banner, plot, metadata, and #downloads items.
+// Person represents an actor or director extracted from the detail page.
+type Person struct {
+	Name     string
+	Role     string
+	PhotoURL string
+	URL      string
+}
+
+// MediaDetail holds the extracted banner, plot, cast, metadata, #downloads, and suggested items.
 type MediaDetail struct {
 	URL          string
 	Title        string
@@ -93,9 +101,13 @@ type MediaDetail struct {
 	Country      string
 	Genres       []string
 	Plot         string
+	Cast         []Person
+	Directors    []Person
 	IsSeries     bool
 	IsDubbed     bool
 	IsHardsub    bool
 	MovieGroups  []DownloadGroup
 	Seasons      []SeasonBlock
+	RelatedTitle string
+	Related      []MediaCard
 }

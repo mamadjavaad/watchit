@@ -298,6 +298,10 @@ func (a *App) openDetail(pageURL string) {
 	a.view = ViewDetail
 	a.scrollY = 0
 	a.targetScrollY = 0
+	delete(a.rowScrollX, "det:cast")
+	delete(a.rowTargetX, "det:cast")
+	delete(a.rowScrollX, "det:related")
+	delete(a.rowTargetX, "det:related")
 
 	a.dataMu.Lock()
 	a.detailGen++
@@ -746,7 +750,7 @@ func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 		return
 	}
 
-	if shift && a.view == ViewHome {
+	if shift && (a.view == ViewHome || a.view == ViewDetail) {
 		for _, rr := range a.rowRegions {
 			if rr.rect.Contains(x, y) && rr.maxScroll > 0 {
 				t := a.rowTargetX[rr.id] - delta*140

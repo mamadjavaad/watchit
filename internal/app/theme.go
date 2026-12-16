@@ -142,6 +142,23 @@ func resolveTheme(s settings.Settings) ThemeState {
 	}
 }
 
+func hasRTL(s string) bool {
+	for _, r := range s {
+		if (r >= 0x0590 && r <= 0x08FF) || (r >= 0xFB50 && r <= 0xFEFF) {
+			return true
+		}
+	}
+	return false
+}
+
+// alignRightEdge aligns both Persian RTL strings and English LTR strings flush to the right edge.
+func alignRightEdge(s string) int {
+	if hasRTL(s) {
+		return winui.AlignLeading
+	}
+	return winui.AlignTrailing
+}
+
 func lerpColor(a, b winui.Color, t float32) winui.Color {
 	return winui.Color{
 		R: a.R + (b.R-a.R)*t,

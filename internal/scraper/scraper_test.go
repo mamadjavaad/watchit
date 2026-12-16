@@ -75,6 +75,14 @@ func TestParseMovieAndSeriesDetails(t *testing.T) {
 		<div class="entry-excerpt"><p>داستان فیلم بتمن در شهر گاتهام.</p></div>
 		<div class="entry-genres"><a href="/g/action">اکشن</a><a href="/g/crime">جنایی</a></div>
 		<div>زمان : 176 دقیقه</div><div>رده‌سنی : PG-13</div>
+		<div class="row persons">
+			<div class="persons-list"><h3>بازیگران</h3><div class="persons-items">
+				<a href="https://www.myf2mi.top/actors/robert-pattinson/" class="person-item"><div class="person-thumb" style="background-image:url(https://intocdn.top/wp-content/uploads/thumbs/rob.jpg)"></div><div class="person-name">Robert Pattinson</div><div class="person-role">Bruce Wayne</div></a>
+			</div></div>
+			<div class="persons-list"><h3>کارگردان</h3><div class="persons-items">
+				<a href="https://www.myf2mi.top/directors/matt-reeves/" class="person-item"><div class="person-thumb" style="background-image:url(/wp-content/uploads/2026/02/unknowen-person.webp)"></div><div class="person-name">Matt Reeves</div></a>
+			</div></div>
+		</div>
 	</section>
 	<section id="downloads">
 		<div class="download-list dubbled"><p class="title"><span>دوبله فارسی</span></p><ul>
@@ -83,12 +91,28 @@ func TestParseMovieAndSeriesDetails(t *testing.T) {
 				<a href="https://www.myf2mi.top/11991/?playit=abc" class="require-login">پخش آنلاین</a>
 			</li>
 		</ul></div>
+	</section>
+	<section id="related-posts" class="splide posts-splide mt-6">
+		<h4 id="related-posts-title">فیلم های پیشنهادی</h4>
+		<div class="posts splide__list"><div class="splide__slide"><article class="entry">
+			<figure class="entry-cover"><img src="data:image/svg+xml;base64,AAA" data-splide-lazy="https://intocdn.top/wp-content/uploads/2026/11/rel.jpg"></figure>
+			<a href="https://www.myf2mi.top/1234/joker/" class="stretched-link"><h2 class="entry-title">Joker 2019</h2></a>
+		</article></div></div>
 	</section>`
 
 	c := NewClient()
 	md := c.ParseDetail("https://www.myf2mi.top/11991/tt1877830/", movieHTML)
 	if md.IsSeries || md.Title != "The Batman 2022" || md.Rating != "7.8" || md.BannerURL != "https://intocdn.top/banner.jpg" {
 		t.Fatalf("unexpected movie detail: %+v", md)
+	}
+	if len(md.Cast) != 1 || md.Cast[0].Name != "Robert Pattinson" || md.Cast[0].Role != "Bruce Wayne" || md.Cast[0].PhotoURL != "https://intocdn.top/wp-content/uploads/thumbs/rob.jpg" {
+		t.Fatalf("unexpected cast: %+v", md.Cast)
+	}
+	if len(md.Directors) != 1 || md.Directors[0].Name != "Matt Reeves" {
+		t.Fatalf("unexpected directors: %+v", md.Directors)
+	}
+	if md.RelatedTitle != "فیلم های پیشنهادی" || len(md.Related) != 1 || md.Related[0].Title != "Joker 2019" {
+		t.Fatalf("unexpected related items: title=%q items=%+v", md.RelatedTitle, md.Related)
 	}
 	if md.Plot != "داستان فیلم بتمن در شهر گاتهام." || len(md.MovieGroups) != 1 || len(md.MovieGroups[0].Items) != 1 {
 		t.Fatalf("unexpected movie plot/groups: %+v", md)
@@ -164,18 +188,18 @@ func TestLiveSiteSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchDetail movie failed: %v", err)
 	}
-	if det.BannerURL == "" || det.Plot == "" || len(det.MovieGroups) == 0 {
-		t.Fatalf("missing movie banner/plot/downloads: banner=%q plotLen=%d groups=%d", det.BannerURL, len(det.Plot), len(det.MovieGroups))
+	if det.BannerURL == "" || det.Plot == "" || len(det.MovieGroups) == 0 || len(det.Cast) == 0 || len(det.Related) == 0 {
+		t.Fatalf("missing movie fields: banner=%q plotLen=%d groups=%d cast=%d related=%d", det.BannerURL, len(det.Plot), len(det.MovieGroups), len(det.Cast), len(det.Related))
 	}
-	t.Logf("Movie detail: %q, rating=%s, %d download groups", det.Title, det.Rating, len(det.MovieGroups))
+	t.Logf("Movie detail: %q, rating=%s, %d groups, %d cast, %d related (%q)", det.Title, det.Rating, len(det.MovieGroups), len(det.Cast), len(det.Related), det.RelatedTitle)
 
 	ser, err := c.FetchDetail(ctx, "https://www.myf2mi.top/series/tulsa-king/")
 	if err != nil {
 		t.Fatalf("FetchDetail series failed: %v", err)
 	}
-	if !ser.IsSeries || len(ser.Seasons) == 0 {
-		t.Fatalf("missing series seasons: isSeries=%v seasons=%d", ser.IsSeries, len(ser.Seasons))
+	if !ser.IsSeries || len(ser.Seasons) == 0 || len(ser.Cast) == 0 || len(ser.Related) == 0 {
+		t.Fatalf("missing series fields: isSeries=%v seasons=%d cast=%d related=%d", ser.IsSeries, len(ser.Seasons), len(ser.Cast), len(ser.Related))
 	}
-	t.Logf("Series detail: %q, %d seasons", ser.Title, len(ser.Seasons))
+	t.Logf("Series detail: %q, %d seasons, %d cast, %d related", ser.Title, len(ser.Seasons), len(ser.Cast), len(ser.Related))
 }
 

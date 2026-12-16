@@ -34,7 +34,7 @@ func (a *App) renderHeader() {
 		winui.FillRect(winui.Rect{X: 0, Y: headerHeight - 1, W: w, H: 1}, ColBorder.WithAlpha(0.10*solidT))
 	}
 
-	// Left: Clean bold Netflix-style wordmark
+	// Left: Bold WATCHIT wordmark acts directly as Home button
 	x := padX
 	brandRect := winui.Rect{X: x, Y: 16, W: 118, H: 40}
 	brandHover := a.getHover("hdr:brand")
@@ -44,28 +44,9 @@ func (a *App) renderHeader() {
 		a.view = ViewHome
 		a.scrollY = 0
 		a.targetScrollY = 0
+		a.settingsOpen = false
 	})
-	x += 126
-
-	if a.view != ViewHome || len(a.history) > 0 {
-		backRect := winui.Rect{X: x, Y: 19, W: 34, H: 34}
-		a.drawIconCircle(backRect, winui.IconBack, 16, a.getHover("hdr:back"), ColText, ColPillBg)
-		a.registerHit("hdr:back", backRect, true, func(_, _ float32) {
-			a.goBack()
-		})
-		x += 42
-	}
-
-	if a.view != ViewHome {
-		homeRect := winui.Rect{X: x, Y: 19, W: 76, H: 34}
-		a.drawPillButton(homeRect, "Home", -1, 13, a.getHover("hdr:home"), false, accent)
-		a.registerHit("hdr:home", homeRect, true, func(_, _ float32) {
-			a.view = ViewHome
-			a.scrollY = 0
-			a.targetScrollY = 0
-		})
-		x += 84
-	}
+	x += 128
 
 	// Right: Refresh circle + Theme pill button
 	themeW := float32(98)
@@ -87,7 +68,6 @@ func (a *App) renderHeader() {
 	if a.settingsOpen {
 		a.drawPillButton(themeRect, "Theme", winui.IconSliders, 12.5, thHover, true, accent)
 	} else {
-		// Ref #1 clean pill button with colored swatch dot
 		bg := lerpColor(winui.RGBA(28, 28, 32, 0.92), winui.RGBA(44, 44, 50, 0.98), thHover)
 		winui.FillRoundedRect(themeRect, 17, bg)
 		winui.StrokeRoundedRect(themeRect, 17, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
@@ -104,8 +84,8 @@ func (a *App) renderHeader() {
 	maxRight := refRect.X - 16
 	availW := maxRight - x - 16
 	sbW := availW
-	if sbW > 460 {
-		sbW = 460
+	if sbW > 480 {
+		sbW = 480
 	}
 	if sbW < 180 {
 		sbW = 180
@@ -136,7 +116,6 @@ func (a *App) renderHeader() {
 	winui.FillRoundedRect(sbRect, 21, sbBg)
 	winui.StrokeRoundedRect(sbRect, 21, 1.0+0.5*focusAmt, lerpColor(ColBorderHi, accent.WithAlpha(0.85), focusAmt))
 
-	// Search vector icon
 	winui.DrawIcon(winui.IconSearch, sbRect.X+22, sbRect.Y+21, 15, 1.8, lerpColor(ColTextMuted, accent, focusAmt))
 
 	textRect := winui.Rect{X: sbRect.X + 40, Y: sbRect.Y, W: sbRect.W - 76, H: sbRect.H}
