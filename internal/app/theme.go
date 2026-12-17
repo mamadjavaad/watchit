@@ -3,6 +3,8 @@
 package app
 
 import (
+	"strings"
+	"unicode"
 	"watchit/internal/settings"
 	"watchit/internal/winui"
 )
@@ -27,16 +29,39 @@ var (
 
 // AccentPreset defines a curated cinema accent theme with high-contrast text color.
 type AccentPreset struct {
-	ID        string
-	Name      string
-	Accent    winui.Color
-	Hover     winui.Color
-	Glow      winui.Color
-	Secondary winui.Color
-	OnAccent  winui.Color
+	ID             string
+	Name           string
+	UseGradient    bool
+	GradAngle      float32
+	GradStopEnd    float32
+	GradStart      winui.Color
+	GradEnd        winui.Color
+	GradHoverStart winui.Color
+	GradHoverEnd   winui.Color
+	Accent         winui.Color
+	Hover          winui.Color
+	Glow           winui.Color
+	Secondary      winui.Color
+	OnAccent       winui.Color
 }
 
 var AccentPresets = []AccentPreset{
+	{
+		ID:             "midnight_indigo",
+		Name:           "Midnight",
+		UseGradient:    true,
+		GradAngle:      149.0,
+		GradStopEnd:    0.9686,
+		GradStart:      winui.RGBA(25, 34, 71, 1.0),  // #192247 at 0%
+		GradEnd:        winui.RGBA(33, 14, 23, 1.0),  // #210e17 at 96.86%
+		GradHoverStart: winui.RGBA(38, 52, 108, 1.0), // lifted navy on hover
+		GradHoverEnd:   winui.RGBA(56, 24, 39, 1.0),  // lifted burgundy on hover
+		Accent:         winui.RGBA(70, 96, 178, 1.0), // crisp navy line/focus/border tone (zero purple)
+		Hover:          winui.RGBA(96, 126, 214, 1.0),
+		Glow:           winui.RGBA(37, 55, 117, 1.0), // deep #192247-hue navy glow
+		Secondary:      winui.RGBA(92, 30, 56, 1.0),  // deep #210e17-hue burgundy glow
+		OnAccent:       winui.RGBA(255, 255, 255, 1.0),
+	},
 	{
 		ID:        "netflix_red",
 		Name:      "Cinema Red",
@@ -62,15 +87,6 @@ var AccentPresets = []AccentPreset{
 		Hover:     winui.RGBA(59, 176, 255, 1.0),
 		Glow:      winui.RGBA(0, 168, 255, 1.0),
 		Secondary: winui.RGBA(108, 99, 255, 1.0),
-		OnAccent:  winui.RGBA(255, 255, 255, 1.0),
-	},
-	{
-		ID:        "cyber_violet",
-		Name:      "Cyber Violet",
-		Accent:    winui.RGBA(139, 92, 246, 1.0),
-		Hover:     winui.RGBA(167, 139, 250, 1.0),
-		Glow:      winui.RGBA(155, 85, 247, 1.0),
-		Secondary: winui.RGBA(236, 72, 153, 1.0),
 		OnAccent:  winui.RGBA(255, 255, 255, 1.0),
 	},
 	{
@@ -159,6 +175,24 @@ func alignRightEdge(s string) int {
 	return winui.AlignTrailing
 }
 
+func hasMeta(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	switch strings.ToLower(s) {
+	case "-", "--", "---", "—", "–", ".", "..", "...", ".-.", "?",
+		"n/a", "na", "none", "null", "unknown", "نامشخص", "ندارد", "0", "0%", "0 دقیقه", "0.0":
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func lerpColor(a, b winui.Color, t float32) winui.Color {
 	return winui.Color{
 		R: a.R + (b.R-a.R)*t,
@@ -193,15 +227,44 @@ func (a *App) drawGlassPanel(r winui.Rect, radius, hoverAmt float32, glowCol win
 	winui.StrokeRoundedRect(r, radius, 1.0+0.3*hoverAmt, border)
 }
 
+func (a *App) fillPresetGradient(r winui.Rect, radius, hoverAmt, alpha float32) {
+	p := a.theme.Preset
+	c0 := lerpColor(p.GradStart, p.GradHoverStart, hoverAmt).WithAlpha(alpha)
+	c1 := lerpColor(p.GradEnd, p.GradHoverEnd, hoverAmt).WithAlpha(alpha)
+	winui.FillAngleGradRect(r, radius, p.GradAngle, p.GradStopEnd, c0, c1)
+}
+
 // drawGradientCard renders a Ref #1 style subtle diagonal tinted dark card.
 func (a *App) drawGradientCard(r winui.Rect, radius, hoverAmt float32, tintCol winui.Color) {
+	if a.theme.Preset.UseGradient {
+		if hoverAmt > 0.02 {
+			a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.60, r.H*0.60, a.theme.Preset.Glow, 0.16*hoverAmt)
+		}
+		a.fillPresetGradient(r, radius, hoverAmt, 1.0)
+		border := lerpColor(winui.RGBA(255, 255, 255, 0.12), a.theme.Preset.Accent.WithAlpha(0.75), hoverAmt)
+		winui.StrokeRoundedRect(r, radius, 1.0+0.35*hoverAmt, border)
+		return
+	}
 	if hoverAmt > 0.02 {
 		a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.60, r.H*0.60, tintCol, 0.15*hoverAmt)
 	}
 	winui.FillRoundedRect(r, radius, ColSurface)
-	winui.FillDiagGradRect(r, radius, tintCol.WithAlpha(0.14+0.09*hoverAmt), winui.RGBA(24, 24, 24, 0.0))
+	winui.FillDiagGradRect(
+		r, radius,
+		tintCol.WithAlpha(0.18+0.09*hoverAmt),
+		a.theme.Preset.Secondary.WithAlpha(0.11+0.06*hoverAmt),
+	)
 	border := lerpColor(ColBorder, tintCol.WithAlpha(0.60), hoverAmt)
 	winui.StrokeRoundedRect(r, radius, 1.0+0.35*hoverAmt, border)
+}
+
+func drawShadowText(text string, r winui.Rect, fontSize float32, weight int, c winui.Color, align, vAlign int, wrap, autoRTL bool) {
+	if text == "" {
+		return
+	}
+	shadowR := winui.Rect{X: r.X, Y: r.Y + 1.6, W: r.W, H: r.H}
+	winui.DrawText(text, shadowR, fontSize, weight, winui.RGBA(0, 0, 0, 0.72), align, vAlign, wrap, autoRTL)
+	winui.DrawText(text, r, fontSize, weight, c, align, vAlign, wrap, autoRTL)
 }
 
 // drawPillButton renders a Netflix-style pill button with centered vector icon + vertically centered label.
@@ -212,18 +275,24 @@ func (a *App) drawPillButton(r winui.Rect, label string, iconKind int, fontSize,
 		hoverCol := a.theme.Preset.Hover
 		glowCol := a.theme.Preset.Glow
 		textCol = a.theme.Preset.OnAccent
-		if accent != a.theme.Preset.Accent {
-			hoverCol = lerpColor(accent, winui.RGBA(255, 255, 255, 1.0), 0.22)
-			glowCol = accent
-			if (accent.R*0.299 + accent.G*0.587 + accent.B*0.114) > 0.62 {
-				textCol = winui.RGBA(12, 14, 16, 1.0)
-			} else {
-				textCol = winui.RGBA(255, 255, 255, 1.0)
+		if a.theme.Preset.UseGradient && accent == a.theme.Preset.Accent {
+			a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.65, r.H*1.1, glowCol, 0.24+0.20*hoverAmt)
+			a.fillPresetGradient(r, radius, hoverAmt, 1.0)
+			winui.StrokeRoundedRect(r, radius, 1.0, lerpColor(winui.RGBA(120, 148, 224, 0.36), winui.RGBA(160, 186, 255, 0.68), hoverAmt))
+		} else {
+			if accent != a.theme.Preset.Accent {
+				hoverCol = lerpColor(accent, winui.RGBA(255, 255, 255, 1.0), 0.22)
+				glowCol = accent
+				if (accent.R*0.299 + accent.G*0.587 + accent.B*0.114) > 0.62 {
+					textCol = winui.RGBA(12, 14, 16, 1.0)
+				} else {
+					textCol = winui.RGBA(255, 255, 255, 1.0)
+				}
 			}
+			a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.65, r.H*1.1, glowCol, 0.20+0.22*hoverAmt)
+			fill := lerpColor(accent, hoverCol, hoverAmt)
+			winui.FillRoundedRect(r, radius, fill)
 		}
-		a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.65, r.H*1.1, glowCol, 0.20+0.22*hoverAmt)
-		fill := lerpColor(accent, hoverCol, hoverAmt)
-		winui.FillRoundedRect(r, radius, fill)
 	} else {
 		if hoverAmt > 0.02 {
 			a.drawScaledGlow(r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.55, r.H*0.9, accent, 0.14*hoverAmt)
@@ -237,15 +306,28 @@ func (a *App) drawPillButton(r winui.Rect, label string, iconKind int, fontSize,
 	if iconKind >= 0 && label != "" {
 		iconSz := fontSize * 0.95
 		gap := float32(8)
+		maxTW := r.W - iconSz - gap - 16
+		if maxTW < 20 {
+			maxTW = 20
+		}
 		tw := winui.MeasureTextWidth(label, fontSize, 600)
+		if tw > maxTW {
+			tw = maxTW
+		}
 		totalW := iconSz + gap + tw
 		startX := r.X + (r.W-totalW)*0.5
-		if startX < r.X+10 {
-			startX = r.X + 10
+		if startX < r.X+8 {
+			startX = r.X + 8
 		}
-		winui.DrawIcon(iconKind, startX+iconSz*0.5, r.Y+r.H*0.5, iconSz, 1.8, textCol)
-		winui.DrawText(label, winui.Rect{X: startX + iconSz + gap, Y: r.Y, W: r.X + r.W - (startX + iconSz + gap) - 8, H: r.H},
-			fontSize, 600, textCol, winui.AlignLeading, winui.VAlignCenter, false, true)
+		if hasRTL(label) {
+			winui.DrawText(label, winui.Rect{X: startX, Y: r.Y, W: tw + 4, H: r.H},
+				fontSize, 600, textCol, winui.AlignCenter, winui.VAlignCenter, false, true)
+			winui.DrawIcon(iconKind, startX+tw+gap+iconSz*0.5, r.Y+r.H*0.5, iconSz, 1.8, textCol)
+		} else {
+			winui.DrawIcon(iconKind, startX+iconSz*0.5, r.Y+r.H*0.5, iconSz, 1.8, textCol)
+			winui.DrawText(label, winui.Rect{X: startX + iconSz + gap, Y: r.Y, W: tw + 4, H: r.H},
+				fontSize, 600, textCol, winui.AlignLeading, winui.VAlignCenter, false, false)
+		}
 	} else if iconKind >= 0 {
 		winui.DrawIcon(iconKind, r.X+r.W*0.5, r.Y+r.H*0.5, fontSize, 1.8, textCol)
 	} else {

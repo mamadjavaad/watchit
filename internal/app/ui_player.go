@@ -35,28 +35,29 @@ func (a *App) renderPlayer() {
 		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, winui.RGBA(18, 18, 20, 0.90))
 		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, 1.0, ColBorderHi)
 		winui.DrawSpinner(w*0.5, h*0.5-12, 19, 3.0, a.spinAngle, accent)
-		winui.DrawText("Buffering stream...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
+		winui.DrawText("در حال بافرینگ...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 	} else if snap.State == player.StateError {
 		errBox := winui.Rect{X: w*0.5 - 260, Y: h*0.5 - 98, W: 520, H: 196}
 		a.drawGlassPanel(errBox, 16, 0.35, ColCrimson)
-		winui.DrawText("Stream Playback Error", winui.Rect{X: errBox.X + 24, Y: errBox.Y + 22, W: errBox.W - 48, H: 26}, 17, 700, ColCrimson, winui.AlignCenter, winui.VAlignCenter, false, false)
-		winui.DrawText(snap.ErrorMsg, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, winui.VAlignCenter, true, false)
+		winui.DrawText("خطا در پخش ویدیو", winui.Rect{X: errBox.X + 24, Y: errBox.Y + 22, W: errBox.W - 48, H: 26}, 17, 700, ColCrimson, winui.AlignCenter, winui.VAlignCenter, false, true)
+		winui.DrawText(snap.ErrorMsg, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, winui.VAlignCenter, true, true)
 
 		retryR := winui.Rect{X: errBox.X + 94, Y: errBox.Y + 136, W: 152, H: 38}
 		copyR := winui.Rect{X: errBox.X + 266, Y: errBox.Y + 136, W: 160, H: 38}
-		a.drawPillButton(retryR, "Retry Stream", winui.IconRefresh, 13, a.getHover("pl:retry"), true, accent)
-		a.drawPillButton(copyR, "Copy Stream URL", winui.IconCopy, 13, a.getHover("pl:copy"), false, accent)
+		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13, a.getHover("pl:retry"), true, accent)
+		a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 13, a.getHover("pl:copy"), false, accent)
 		a.registerHit("pl:retry", retryR, true, func(_, _ float32) {
 			a.player.Open(snap.URL, snap.Title)
 		})
 		a.registerHit("pl:copy", copyR, true, func(_, _ float32) {
 			winui.SetClipboard(snap.URL)
-			a.showToast("Stream URL copied!")
+			a.showToast("لینک پخش کپی شد!")
 		})
 	}
 
 	showOSD := snap.State != player.StatePlaying ||
 		a.trackMenuOpen ||
+		a.qualityMenuOpen ||
 		time.Now().Before(a.osdVisibleUntil) ||
 		a.draggingSeek || a.draggingVol ||
 		a.pointerY > h-120 || a.pointerY < 72
@@ -196,23 +197,23 @@ func (a *App) renderPlayer() {
 	// Compact Prev / Next episode pills when watching a series
 	if len(a.playlist) > 1 {
 		if a.playlistIdx > 0 {
-			prevEp := winui.Rect{X: cx, Y: cy + 4, W: 76, H: 30}
-			a.drawPillButton(prevEp, "Prev Ep", -1, 12, a.getHover("pl:prevep"), false, accent)
+			prevEp := winui.Rect{X: cx, Y: cy + 4, W: 94, H: 30}
+			a.drawPillButton(prevEp, "قسمت قبل", -1, 12, a.getHover("pl:prevep"), false, accent)
 			a.registerHit("pl:prevep", prevEp, true, func(_, _ float32) {
 				a.startPlayback(a.playlist, a.playlistIdx-1, "")
 			})
-			cx += 84
+			cx += 102
 		}
 		if a.playlistIdx+1 < len(a.playlist) {
-			nextEp := winui.Rect{X: cx, Y: cy + 4, W: 76, H: 30}
-			a.drawPillButton(nextEp, "Next Ep", -1, 12, a.getHover("pl:nextep"), false, accent)
+			nextEp := winui.Rect{X: cx, Y: cy + 4, W: 94, H: 30}
+			a.drawPillButton(nextEp, "قسمت بعد", -1, 12, a.getHover("pl:nextep"), false, accent)
 			a.registerHit("pl:nextep", nextEp, true, func(_, _ float32) {
 				a.startPlayback(a.playlist, a.playlistIdx+1, "")
 			})
 		}
 	}
 
-	// Bottom-Right Icons: Tracks/Speed speech-box icon + 4-corner Fullscreen icon (Ref #2)
+	// Bottom-Right Icons: Quality gear icon + Tracks/Speed speech-box icon + 4-corner Fullscreen icon
 	fsBtn := winui.Rect{X: w - 24 - 38, Y: cy, W: 38, H: 38}
 	fsIcon := winui.IconFullscreen
 	if winui.IsFullscreen() {
@@ -230,12 +231,27 @@ func (a *App) renderPlayer() {
 	}
 	a.drawIconCircle(trkBtn, winui.IconTracks, 22, a.getHover("pl:trk"), trkCol, winui.RGBA(0, 0, 0, 0))
 	a.registerHit("pl:trk", trkBtn, true, func(_, _ float32) {
+		a.qualityMenuOpen = false
 		a.trackMenuOpen = !a.trackMenuOpen
 	})
 
-	// Floating Audio Track & Speed Popover when IconTracks is clicked
+	qualBtn := winui.Rect{X: trkBtn.X - 18 - 38, Y: cy, W: 38, H: 38}
+	qualCol := white
+	if a.qualityMenuOpen {
+		qualCol = accent
+	}
+	a.drawIconCircle(qualBtn, winui.IconGear, 20, a.getHover("pl:qual"), qualCol, winui.RGBA(0, 0, 0, 0))
+	a.registerHit("pl:qual", qualBtn, true, func(_, _ float32) {
+		a.trackMenuOpen = false
+		a.qualityMenuOpen = !a.qualityMenuOpen
+	})
+
+	// Floating Audio Track & Speed Popover / Quality Popover
 	if a.trackMenuOpen {
 		a.renderTrackPopover(trkBtn.X+38, cy-14, snap)
+	}
+	if a.qualityMenuOpen {
+		a.renderQualityPopover(qualBtn.X+38, cy-14, snap)
 	}
 }
 
@@ -351,11 +367,13 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	y := popY + 14
 
 	// 1. SUBTITLES section
-	winui.DrawText("SUBTITLES (C)", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	subHdr := "زیرنویس (C)"
+	winui.DrawText(subHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, alignRightEdge(subHdr), winui.VAlignCenter, false, true)
 	y += 22
 
 	if len(snap.SubTracks) == 0 {
-		winui.DrawText("No embedded subtitles", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		noSub := "زیرنویس داخلی ندارد"
+		winui.DrawText(noSub, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, alignRightEdge(noSub), winui.VAlignCenter, false, true)
 		y += 32
 	} else {
 		// Off row
@@ -372,7 +390,7 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 		if offActive {
 			winui.DrawIcon(winui.IconCheck, offR.X+16, offR.Y+14, 12, 2.0, accent)
 		}
-		winui.DrawText("Off", winui.Rect{X: offR.X + 32, Y: offR.Y, W: offR.W - 40, H: 28}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
+		winui.DrawText("خاموش", winui.Rect{X: offR.X + 32, Y: offR.Y, W: offR.W - 40, H: 28}, 13, 500, ColText, alignRightEdge("خاموش"), winui.VAlignCenter, false, true)
 		a.registerHit("pl:pop:sub:off", offR, true, func(_, _ float32) {
 			a.player.SetSubtitleTrack(-1)
 			a.trackMenuOpen = false
@@ -410,11 +428,13 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	y += 10
 
 	// 2. AUDIO TRACKS section
-	winui.DrawText("AUDIO TRACKS", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	audHdr := "صدا"
+	winui.DrawText(audHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, alignRightEdge(audHdr), winui.VAlignCenter, false, true)
 	y += 22
 
 	if len(audList) == 0 {
-		winui.DrawText("Default Audio", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		defAud := "صدای پیش‌فرض"
+		winui.DrawText(defAud, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, alignRightEdge(defAud), winui.VAlignCenter, false, true)
 		y += 32
 	} else {
 		for i, trk := range audList {
@@ -446,7 +466,8 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	y += 6
 	winui.FillRect(winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 1}, ColBorder)
 	y += 10
-	winui.DrawText("SPEED", winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 16}, 11, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	spdHdr := "سرعت پخش"
+	winui.DrawText(spdHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 16}, 11, 700, ColTextMuted, alignRightEdge(spdHdr), winui.VAlignCenter, false, true)
 	y += 22
 
 	segW := (popW - 32 - float32(len(speeds)-1)*6) / float32(len(speeds))
@@ -458,6 +479,92 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 		a.registerHit(fmt.Sprintf("pl:pop:spd:%d", i), sr, true, func(_, _ float32) {
 			a.player.SetSpeed(spd)
 		})
+	}
+}
+
+func (a *App) renderQualityPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
+	accent := a.theme.Preset.Accent
+	popW := float32(296)
+
+	opts := a.qualityOptions
+	startIdx := 0
+	endIdx := len(opts)
+	if len(opts) > 10 {
+		endIdx = 10
+		if a.qualityIdx >= 10 {
+			startIdx = a.qualityIdx - 9
+			endIdx = a.qualityIdx + 1
+		}
+	}
+	visCount := endIdx - startIdx
+	hasOnlyOne := len(opts) <= 1
+
+	popH := float32(44) + float32(visCount)*36 + float32(16)
+	if hasOnlyOne {
+		popH += 26
+	}
+	popX := rightEdgeX - popW
+	if popX < 24 {
+		popX = 24
+	}
+	popY := bottomY - popH
+	if popY < 16 {
+		popY = 16
+	}
+	popR := winui.Rect{X: popX, Y: popY, W: popW, H: popH}
+
+	winui.FillRoundedRect(popR, 14, ColDrawer)
+	winui.StrokeRoundedRect(popR, 14, 1.0, ColBorderHi)
+	a.registerHit("pl:qpop", popR, false, func(_, _ float32) {})
+
+	y := popY + 14
+	hdr := "کیفیت پخش"
+	if snap.VideoHeight > 0 {
+		resTag := fmt.Sprintf("%dp", snap.VideoHeight)
+		winui.DrawText(resTag, winui.Rect{X: popX + 16, Y: y, W: 70, H: 20}, 11.5, 600, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	}
+	winui.DrawText(hdr, winui.Rect{X: popX + 90, Y: y, W: popW - 106, H: 20}, 12, 700, ColTextMuted, alignRightEdge(hdr), winui.VAlignCenter, false, true)
+	y += 28
+
+	for i := startIdx; i < endIdx; i++ {
+		opt := opts[i]
+		rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 32}
+		rowID := fmt.Sprintf("pl:qpop:%d", i)
+		hov := a.getHover(rowID)
+		active := i == a.qualityIdx
+
+		if active {
+			if a.theme.Preset.UseGradient {
+				a.fillPresetGradient(rowR, 8, hov, 0.92)
+				winui.StrokeRoundedRect(rowR, 8, 1.0, winui.RGBA(120, 148, 224, 0.45))
+			} else {
+				winui.FillRoundedRect(rowR, 8, accent.WithAlpha(0.18))
+			}
+		} else if hov > 0.05 {
+			winui.FillRoundedRect(rowR, 8, winui.RGBA(255, 255, 255, 0.08*hov))
+		}
+
+		if active {
+			chkCol := accent
+			if a.theme.Preset.UseGradient {
+				chkCol = ColText
+			}
+			winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+16, 12, 2.0, chkCol)
+		}
+		winui.DrawText(opt.Label, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 44, H: 32},
+			13, 600, ColText, alignRightEdge(opt.Label), winui.VAlignCenter, false, true)
+
+		idx := i
+		a.registerHit(rowID, rowR, true, func(_, _ float32) {
+			a.switchQuality(idx)
+		})
+		y += 36
+	}
+
+	if hasOnlyOne {
+		note := "کیفیت دیگری برای این قسمت ثبت نشده"
+		winui.DrawText(note, winui.Rect{X: popX + 16, Y: y + 2, W: popW - 32, H: 20},
+			11, 400, ColTextDim, alignRightEdge(note), winui.VAlignCenter, false, true)
 	}
 }
 

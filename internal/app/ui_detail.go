@@ -30,16 +30,21 @@ func (a *App) renderDetail() {
 	if loading && d == nil {
 		a.drawScaledGlow(w*0.5, h*0.5, 180, 180, a.theme.Preset.Glow, 0.14)
 		winui.DrawSpinner(w*0.5, h*0.47, 26, 3.4, a.spinAngle, accent)
-		winui.DrawText("Loading title details & #downloads...", winui.Rect{X: 0, Y: h*0.5 + 16, W: w, H: 28}, 14, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, false)
+		winui.DrawText("در حال دریافت اطلاعات...", winui.Rect{X: 0, Y: h*0.5 + 16, W: w, H: 28}, 14, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, true)
 		a.maxScrollY = 0
 		return
 	}
 
 	if errMsg != "" && d == nil {
-		card := winui.Rect{X: w*0.5 - 240, Y: h*0.36, W: 480, H: 156}
+		card := winui.Rect{X: w*0.5 - 240, Y: h*0.34, W: 480, H: 184}
 		a.drawGlassPanel(card, 16, 0.4, ColCrimson)
-		winui.DrawText("Failed to load page", winui.Rect{X: card.X + 24, Y: card.Y + 24, W: card.W - 48, H: 28}, 16, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
-		winui.DrawText(errMsg, winui.Rect{X: card.X + 24, Y: card.Y + 58, W: card.W - 48, H: 66}, 12.5, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, false)
+		winui.DrawText("خطا در بارگذاری صفحه", winui.Rect{X: card.X + 24, Y: card.Y + 24, W: card.W - 48, H: 28}, 16, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
+		winui.DrawText(errMsg, winui.Rect{X: card.X + 24, Y: card.Y + 56, W: card.W - 48, H: 52}, 12.5, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, true)
+		retryR := winui.Rect{X: card.X + card.W*0.5 - 74, Y: card.Y + 124, W: 148, H: 38}
+		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13.5, a.getHover("det:retry"), true, accent)
+		a.registerHit("det:retry", retryR, true, func(_, _ float32) {
+			a.reloadDetail()
+		})
 		a.maxScrollY = 0
 		return
 	}
@@ -170,51 +175,52 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 			bannerImg = d.PosterURL
 		}
 
-		// Full-bleed cinema banner
-		a.drawCachedImage(bannerImg, bannerR, 0, true, 0.96)
+		// Full-bleed cinema banner (softened opacity + uniform subtle dim)
+		a.drawCachedImage(bannerImg, bannerR, 0, true, 0.88)
+		winui.FillRect(bannerR, winui.RGBA(10, 10, 14, 0.14))
 
-		// Top subtle scrim for floating header readability
-		winui.FillLinearGradRect(
-			winui.Rect{X: 0, Y: y, W: w, H: 112},
-			0, true,
-			winui.RGBA(15, 15, 15, 0.72),
-			winui.RGBA(15, 15, 15, 0.0),
-		)
-
-		// Subtle right-edge accent light BEFORE dark text scrim so text contrast stays ultra-crisp
-		glowAlpha := float32(0.09) * a.theme.GlowScale
-		if glowAlpha > 0.16 {
-			glowAlpha = 0.16
-		}
-		if glowAlpha > 0.005 {
-			winui.FillLinearGradRect(
-				winui.Rect{X: w * 0.42, Y: y, W: w * 0.58, H: bannerH},
-				0, false,
-				a.theme.Preset.Glow.WithAlpha(0.0),
-				a.theme.Preset.Glow.WithAlpha(glowAlpha),
+		// Single full-width smooth 4-stop horizontal scrim (zero internal boundary seams)
+		if a.theme.Preset.UseGradient {
+			winui.FillGrad4Rect(
+				bannerR, 0, false, 0.26, 0.50,
+				winui.RGBA(15, 18, 30, 0.00),
+				winui.RGBA(17, 22, 42, 0.16),
+				winui.RGBA(21, 24, 46, 0.78),
+				winui.RGBA(24, 14, 20, 0.96),
 			)
-			a.drawScaledGlow(w*0.90, y+bannerH*0.38, w*0.36, bannerH*0.56, a.theme.Preset.Glow, 0.14)
+		} else {
+			winui.FillGrad4Rect(
+				bannerR, 0, false, 0.26, 0.50,
+				winui.RGBA(12, 12, 15, 0.00),
+				winui.RGBA(12, 12, 15, 0.16),
+				winui.RGBA(12, 12, 15, 0.78),
+				winui.RGBA(12, 12, 15, 0.96),
+			)
 		}
 
-		// Deep right-to-left dark readability scrim so white Vazirmatn text pops cleanly
-		winui.FillLinearGradRect(
-			winui.Rect{X: w * 0.18, Y: y, W: w * 0.82, H: bannerH},
-			0, false,
-			winui.RGBA(12, 12, 15, 0.0),
-			winui.RGBA(12, 12, 15, 0.96),
-		)
-		winui.FillLinearGradRect(
-			winui.Rect{X: w * 0.52, Y: y, W: w * 0.48, H: bannerH},
-			0, false,
-			winui.RGBA(12, 12, 15, 0.0),
-			winui.RGBA(12, 12, 15, 0.42),
+		// Soft elliptical radial glows that feather smoothly to 0.0 inside banner bounds
+		if a.theme.GlowScale > 0.01 {
+			a.drawScaledGlow(w*0.86, y+bannerH*0.44, w*0.32, bannerH*0.40, a.theme.Preset.Glow, 0.12)
+			a.drawScaledGlow(w*0.82, y+bannerH*0.64, w*0.26, bannerH*0.32, a.theme.Preset.Secondary, 0.08)
+		}
+
+		// Smooth 4-stop top scrim for floating header readability
+		winui.FillGrad4Rect(
+			winui.Rect{X: 0, Y: y, W: w, H: 130},
+			0, true, 0.38, 0.74,
+			winui.RGBA(15, 15, 15, 0.72),
+			winui.RGBA(15, 15, 15, 0.30),
+			winui.RGBA(15, 15, 15, 0.06),
+			winui.RGBA(15, 15, 15, 0.00),
 		)
 
-		// Seamless bottom fade directly into #0F0F0F canvas
-		winui.FillLinearGradRect(
-			winui.Rect{X: 0, Y: y + bannerH*0.50, W: w, H: bannerH * 0.50},
-			0, true,
-			winui.RGBA(15, 15, 15, 0.0),
+		// Smooth 4-stop bottom fade seamlessly into #0F0F0F canvas
+		winui.FillGrad4Rect(
+			winui.Rect{X: 0, Y: y + bannerH*0.36, W: w, H: bannerH * 0.64},
+			0, true, 0.38, 0.72,
+			ColBg.WithAlpha(0.00),
+			ColBg.WithAlpha(0.14),
+			ColBg.WithAlpha(0.68),
 			ColBg,
 		)
 
@@ -235,36 +241,36 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 			cy = y + headerHeight + 24
 		}
 
-		// 1) Eyebrow metadata strip
+		// 1) Eyebrow metadata strip (omit missing/placeholder fields)
 		var chips []string
 		if d.IsSeries {
 			chips = append(chips, "سریال")
 		} else {
 			chips = append(chips, "فیلم")
 		}
-		if d.Year != "" {
+		if hasMeta(d.Year) {
 			chips = append(chips, d.Year)
 		}
-		if d.Rating != "" {
+		if hasMeta(d.Rating) {
 			chips = append(chips, "IMDb "+d.Rating+"/10")
 		}
-		if d.Runtime != "" {
+		if hasMeta(d.Runtime) {
 			chips = append(chips, d.Runtime)
 		}
-		if d.AgeRating != "" {
+		if hasMeta(d.AgeRating) {
 			chips = append(chips, d.AgeRating)
 		}
-		if d.Satisfaction != "" {
+		if hasMeta(d.Satisfaction) {
 			chips = append(chips, "رضایت "+d.Satisfaction)
 		}
 		metaStr := strings.Join(chips, "   ·   ")
 		winui.FillCircle(infoX+infoW-4, cy+10, 4, accent)
-		winui.DrawText(metaStr, winui.Rect{X: infoX, Y: cy, W: infoW - 16, H: 20},
+		drawShadowText(metaStr, winui.Rect{X: infoX, Y: cy, W: infoW - 16, H: 20},
 			12.5, 600, ColTextMuted, alignRightEdge(metaStr), winui.VAlignCenter, false, true)
 		cy += 26
 
 		// 2) Title
-		winui.DrawText(d.Title, winui.Rect{X: infoX, Y: cy, W: infoW, H: 46},
+		drawShadowText(d.Title, winui.Rect{X: infoX, Y: cy, W: infoW, H: 46},
 			34, 700, ColText, alignRightEdge(d.Title), winui.VAlignCenter, false, true)
 		cy += 54
 
@@ -282,7 +288,7 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 					cy += 32
 					gxRight = infoX + infoW
 				}
-				drawBadge(gxRight-pw, cy, g, winui.RGBA(255, 255, 255, 0.10), ColText, 11.5)
+				drawBadge(gxRight-pw, cy, g, winui.RGBA(12, 12, 18, 0.68), ColText, 11.5)
 				gxRight -= pw + 8
 			}
 			cy += 38
@@ -290,25 +296,25 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 
 		// 4) Plot directly inside banner (bigger Vazirmatn 15.5px)
 		if plotH > 0 {
-			winui.DrawText(d.Plot, winui.Rect{X: infoX, Y: cy, W: infoW, H: plotH + 6},
-				15.5, 400, winui.RGBA(242, 244, 248, 0.95), alignRightEdge(d.Plot), winui.VAlignTop, true, true)
+			drawShadowText(d.Plot, winui.Rect{X: infoX, Y: cy, W: infoW, H: plotH + 6},
+				15.5, 400, winui.RGBA(244, 246, 250, 0.96), alignRightEdge(d.Plot), winui.VAlignTop, true, true)
 			cy += plotH + 22
 		}
 
-		// 5) Right-aligned Watch Now & Copy Link pill CTAs
+		// 5) Right-aligned تماشا کنید & کپی لینک pill CTAs
 		if firstURL != "" {
-			playR := winui.Rect{X: infoX + infoW - 174, Y: cy, W: 174, H: 44}
-			a.drawPillButton(playR, "Watch Now", winui.IconPlay, 14.5, a.getHover("det:quickplay"), true, accent)
+			playR := winui.Rect{X: infoX + infoW - 162, Y: cy, W: 162, H: 44}
+			a.drawPillButton(playR, "تماشا کنید", winui.IconPlay, 14.5, a.getHover("det:quickplay"), true, accent)
 			a.registerHit("det:quickplay", playR, true, func(_, _ float32) {
 				a.startPlayback(firstList, firstIdx, d.Title)
 			})
 
-			copyR := winui.Rect{X: playR.X - 12 - 134, Y: cy, W: 134, H: 44}
-			a.drawPillButton(copyR, "Copy Link", winui.IconCopy, 13.5, a.getHover("det:quickcopy"), false, accent)
+			copyR := winui.Rect{X: playR.X - 12 - 136, Y: cy, W: 136, H: 44}
+			a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 13.5, a.getHover("det:quickcopy"), false, accent)
 			uCopy := firstURL
 			a.registerHit("det:quickcopy", copyR, true, func(_, _ float32) {
 				winui.SetClipboard(uCopy)
-				a.showToast("Direct stream link copied!")
+				a.showToast("لینک پخش کپی شد!")
 			})
 		}
 	}
@@ -318,11 +324,11 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 
 func (a *App) renderCastRail(cast []model.Person, padX, y, contentW, viewH float32, accent winui.Color) float32 {
 	heading := "بازیگران"
-	winui.DrawText(heading, winui.Rect{X: padX, Y: y, W: contentW, H: 28}, 20, 700, ColText, alignRightEdge(heading), winui.VAlignCenter, false, true)
+	winui.DrawText(heading, winui.Rect{X: padX, Y: y, W: contentW, H: 32}, 20, 700, ColText, alignRightEdge(heading), winui.VAlignCenter, false, true)
 
 	const (
 		cardW   = float32(132)
-		cardH   = float32(174)
+		cardH   = float32(182)
 		cardGap = float32(14)
 	)
 	rowID := "det:cast"
@@ -332,17 +338,17 @@ func (a *App) renderCastRail(cast []model.Person, padX, y, contentW, viewH float
 		maxRowScroll = 0
 	}
 
-	rowView := winui.Rect{X: padX - 16, Y: y + 34, W: contentW + 32, H: cardH + 10}
+	rowView := winui.Rect{X: padX - 16, Y: y + 38, W: contentW + 32, H: cardH + 12}
 	a.registerRowRegion(rowID, rowView, maxRowScroll)
 
 	if rowView.Y+rowView.H > 0 && rowView.Y < viewH {
 		winui.PushRectClip(rowView)
-		cx := padX - scrollX
+		cx := padX + contentW - cardW + scrollX
 		for i, p := range cast {
 			if cx+cardW >= padX-40 && cx <= padX+contentW+40 {
 				cid := fmt.Sprintf("cast:%d", i)
 				hov := a.getHover(cid)
-				cardR := winui.Rect{X: cx, Y: y + 38, W: cardW, H: cardH}
+				cardR := winui.Rect{X: cx, Y: y + 44, W: cardW, H: cardH}
 				a.drawGlassPanel(cardR, 14, hov, accent)
 
 				// Monogram fallback circle behind actor photo
@@ -363,63 +369,31 @@ func (a *App) renderCastRail(cast []model.Person, padX, y, contentW, viewH float
 				}
 				winui.StrokeRoundedRect(photoR, photoSz*0.5, 1.2+0.6*hov, lerpColor(ColBorderHi, accent.WithAlpha(0.85), hov))
 
-				winui.DrawText(p.Name, winui.Rect{X: cx + 8, Y: photoY + photoSz + 12, W: cardW - 16, H: 20},
+				winui.DrawText(p.Name, winui.Rect{X: cx + 8, Y: photoY + photoSz + 14, W: cardW - 16, H: 22},
 					12.5, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 				if p.Role != "" {
-					winui.DrawText(p.Role, winui.Rect{X: cx + 8, Y: photoY + photoSz + 33, W: cardW - 16, H: 18},
+					winui.DrawText(p.Role, winui.Rect{X: cx + 8, Y: photoY + photoSz + 38, W: cardW - 16, H: 20},
 						11, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, true)
 				}
 				a.registerHit(cid, cardR, false, nil)
 			}
-			cx += cardW + cardGap
+			cx -= cardW + cardGap
 		}
 		winui.PopRectClip()
 
 		if maxRowScroll > 8 {
-			step := (cardW + cardGap) * 3
-			pillH := float32(64)
-			pillY := y + 38 + (cardH-pillH)*0.5
-			if scrollX > 4 {
-				leftR := winui.Rect{X: padX - 10, Y: pillY, W: 28, H: pillH}
-				lh := a.getHover(rowID + ":l")
-				winui.FillRoundedRect(leftR, 14, lerpColor(winui.RGBA(28, 28, 32, 0.86), winui.RGBA(46, 46, 52, 0.96), lh))
-				winui.StrokeRoundedRect(leftR, 14, 1.0, ColBorderHi)
-				winui.DrawIcon(winui.IconChevronLeft, leftR.X+14, leftR.Y+pillH*0.5, 14, 2.0, ColText)
-				a.registerHit(rowID+":l", leftR, true, func(_, _ float32) {
-					t := a.rowTargetX[rowID] - step
-					if t < 0 {
-						t = 0
-					}
-					a.rowTargetX[rowID] = t
-					winui.SetAnimTimer(true)
-				})
-			}
-			if scrollX < maxRowScroll-4 {
-				rightR := winui.Rect{X: padX + contentW - 18, Y: pillY, W: 28, H: pillH}
-				rh := a.getHover(rowID + ":r")
-				winui.FillRoundedRect(rightR, 14, lerpColor(winui.RGBA(28, 28, 32, 0.86), winui.RGBA(46, 46, 52, 0.96), rh))
-				winui.StrokeRoundedRect(rightR, 14, 1.0, ColBorderHi)
-				winui.DrawIcon(winui.IconChevronRight, rightR.X+14, rightR.Y+pillH*0.5, 14, 2.0, ColText)
-				a.registerHit(rowID+":r", rightR, true, func(_, _ float32) {
-					t := a.rowTargetX[rowID] + step
-					if t > maxRowScroll {
-						t = maxRowScroll
-					}
-					a.rowTargetX[rowID] = t
-					winui.SetAnimTimer(true)
-				})
-			}
+			a.renderRailChevronsRTL(rowID, padX, contentW, y+44, cardH, 64, (cardW+cardGap)*3, scrollX, maxRowScroll)
 		}
 	}
 
-	return y + 38 + cardH + 34
+	return y + 44 + cardH + 38
 }
 
 func (a *App) renderRelatedRail(title string, items []model.MediaCard, padX, y, contentW, viewH float32) float32 {
 	if title == "" {
 		title = "پیشنهادی"
 	}
-	winui.DrawText(title, winui.Rect{X: padX, Y: y, W: contentW, H: 28}, 20, 700, ColText, alignRightEdge(title), winui.VAlignCenter, false, true)
+	winui.DrawText(title, winui.Rect{X: padX, Y: y, W: contentW, H: 32}, 20, 700, ColText, alignRightEdge(title), winui.VAlignCenter, false, true)
 
 	const (
 		cardW   = float32(166)
@@ -433,59 +407,27 @@ func (a *App) renderRelatedRail(title string, items []model.MediaCard, padX, y, 
 		maxRowScroll = 0
 	}
 
-	rowView := winui.Rect{X: padX - 16, Y: y + 32, W: contentW + 32, H: cardH + 74}
+	rowView := winui.Rect{X: padX - 16, Y: y + 36, W: contentW + 32, H: cardH + 88}
 	a.registerRowRegion(rowID, rowView, maxRowScroll)
 
 	if rowView.Y+rowView.H > 0 && rowView.Y < viewH {
 		winui.PushRectClip(rowView)
-		cx := padX - scrollX
+		cx := padX + contentW - cardW + scrollX
 		for cIdx, card := range items {
 			if cx+cardW >= padX-48 && cx <= padX+contentW+48 {
 				cardID := fmt.Sprintf("rel:%d", cIdx)
-				a.renderMediaCard(cardID, card, cx, y+42, cardW, cardH)
+				a.renderMediaCard(cardID, card, cx, y+48, cardW, cardH)
 			}
-			cx += cardW + cardGap
+			cx -= cardW + cardGap
 		}
 		winui.PopRectClip()
 
 		if maxRowScroll > 8 {
-			step := (cardW + cardGap) * 3
-			pillH := float32(74)
-			pillY := y + 42 + (cardH-pillH)*0.5
-			if scrollX > 4 {
-				leftR := winui.Rect{X: padX - 10, Y: pillY, W: 28, H: pillH}
-				lh := a.getHover(rowID + ":l")
-				winui.FillRoundedRect(leftR, 14, lerpColor(winui.RGBA(28, 28, 32, 0.86), winui.RGBA(46, 46, 52, 0.96), lh))
-				winui.StrokeRoundedRect(leftR, 14, 1.0, ColBorderHi)
-				winui.DrawIcon(winui.IconChevronLeft, leftR.X+14, leftR.Y+pillH*0.5, 14, 2.0, ColText)
-				a.registerHit(rowID+":l", leftR, true, func(_, _ float32) {
-					t := a.rowTargetX[rowID] - step
-					if t < 0 {
-						t = 0
-					}
-					a.rowTargetX[rowID] = t
-					winui.SetAnimTimer(true)
-				})
-			}
-			if scrollX < maxRowScroll-4 {
-				rightR := winui.Rect{X: padX + contentW - 18, Y: pillY, W: 28, H: pillH}
-				rh := a.getHover(rowID + ":r")
-				winui.FillRoundedRect(rightR, 14, lerpColor(winui.RGBA(28, 28, 32, 0.86), winui.RGBA(46, 46, 52, 0.96), rh))
-				winui.StrokeRoundedRect(rightR, 14, 1.0, ColBorderHi)
-				winui.DrawIcon(winui.IconChevronRight, rightR.X+14, rightR.Y+pillH*0.5, 14, 2.0, ColText)
-				a.registerHit(rowID+":r", rightR, true, func(_, _ float32) {
-					t := a.rowTargetX[rowID] + step
-					if t > maxRowScroll {
-						t = maxRowScroll
-					}
-					a.rowTargetX[rowID] = t
-					winui.SetAnimTimer(true)
-				})
-			}
+			a.renderRailChevronsRTL(rowID, padX, contentW, y+48, cardH, 74, (cardW+cardGap)*3, scrollX, maxRowScroll)
 		}
 	}
 
-	return y + 42 + cardH + 64
+	return y + 48 + cardH + 80
 }
 
 func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.DownloadGroup, padX, y, contentW, viewH float32) float32 {
@@ -530,16 +472,16 @@ func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.Downloa
 			}
 			winui.DrawText(qText, winui.Rect{X: cx + 20, Y: cy + 16, W: cardW - 40, H: 24}, 16, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
 
-			sub := "Direct MKV / MP4 Stream"
-			if item.Encoder != "" && item.Encoder != "unknown" {
-				sub = "Encoder: " + item.Encoder
+			sub := "پخش مستقیم کیفیت اصلی"
+			if hasMeta(item.Encoder) {
+				sub = "انکودر: " + item.Encoder
 			}
-			winui.DrawText(sub, winui.Rect{X: cx + 20, Y: cy + 44, W: cardW - 40, H: 20}, 12.5, 400, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+			winui.DrawText(sub, winui.Rect{X: cx + 20, Y: cy + 44, W: cardW - 40, H: 20}, 12.5, 400, ColTextMuted, alignRightEdge(sub), winui.VAlignCenter, false, true)
 
-			playR := winui.Rect{X: cx + 20, Y: cy + cardH - 48, W: 112, H: 34}
-			copyR := winui.Rect{X: cx + 140, Y: cy + cardH - 48, W: 94, H: 34}
-			a.drawPillButton(playR, "Watch", winui.IconPlay, 12.5, a.getHover(rowID+":pl"), true, accent)
-			a.drawPillButton(copyR, "Copy", winui.IconCopy, 12.5, a.getHover(rowID+":cp"), false, accent)
+			playR := winui.Rect{X: cx + 20, Y: cy + cardH - 48, W: 108, H: 34}
+			copyR := winui.Rect{X: cx + 136, Y: cy + cardH - 48, W: 112, H: 34}
+			a.drawPillButton(playR, "تماشا", winui.IconPlay, 12.5, a.getHover(rowID+":pl"), true, accent)
+			a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 12.5, a.getHover(rowID+":cp"), false, accent)
 
 			itemsSlice := grp.Items
 			idxCopy := i
@@ -550,7 +492,7 @@ func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.Downloa
 			})
 			a.registerHit(rowID+":cp", copyR, true, func(_, _ float32) {
 				winui.SetClipboard(urlCopy)
-				a.showToast("Direct stream link copied!")
+				a.showToast("لینک پخش کپی شد!")
 			})
 		}
 	}
@@ -619,7 +561,7 @@ func (a *App) renderSeasonBlock(d *model.MediaDetail, sIdx int, padX, y, content
 			if folder.IsFolder {
 				lbl := folder.Label
 				if fLoading {
-					lbl = "Loading episodes..."
+					lbl = "در حال دریافت قسمت‌ها..."
 				}
 				a.drawPillButton(btnR, lbl, winui.IconChevronLeft, 13.5, a.getHover(fID), false, accent)
 				fURL := folder.URL

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"watchit/internal/model"
 )
 
@@ -87,14 +88,14 @@ func (c *Client) ParseDetail(pageURL, htmlDoc string) *model.MediaDetail {
 	if m := reH1Title.FindStringSubmatch(intro); len(m) > 1 {
 		detail.Title = cleanText(m[1])
 		if ym := reYearInHero.FindString(detail.Title); ym != "" {
-			detail.Year = ym
+			detail.Year = sanitizeMeta(ym)
 		}
 	}
 	if m := reIMDbRating.FindStringSubmatch(intro); len(m) > 1 {
-		detail.Rating = cleanText(m[1])
+		detail.Rating = sanitizeRating(cleanText(m[1]))
 	}
 	if m := reSatisfaction.FindStringSubmatch(intro); len(m) > 1 {
-		detail.Satisfaction = cleanText(m[1])
+		detail.Satisfaction = sanitizeMeta(cleanText(m[1]))
 	}
 
 	detail.IsDubbed = strings.Contains(intro, `title="دوبله فارسی"`)
@@ -124,13 +125,13 @@ func (c *Client) ParseDetail(pageURL, htmlDoc string) *model.MediaDetail {
 
 	// Metadata (Runtime, Age, Country)
 	if m := reRuntimeText.FindStringSubmatch(intro); len(m) > 1 {
-		detail.Runtime = cleanText(m[1])
+		detail.Runtime = sanitizeMeta(cleanText(m[1]))
 	}
 	if m := reAgeText.FindStringSubmatch(intro); len(m) > 1 {
-		detail.AgeRating = cleanText(m[1])
+		detail.AgeRating = sanitizeMeta(cleanText(m[1]))
 	}
 	if m := reCountryBlock.FindStringSubmatch(intro); len(m) > 1 {
-		detail.Country = cleanText(m[1])
+		detail.Country = sanitizeMeta(cleanText(m[1]))
 	}
 
 	// Cast (بازیگران) & Directors (کارگردان)
@@ -324,7 +325,7 @@ func (c *Client) parseModernSeasonGroups(seasonHTML string) []model.DownloadGrou
 			}
 			encoder := ""
 			if em := reEncoderText.FindStringSubmatch(liHTML); len(em) > 1 {
-				encoder = cleanText(em[1])
+				encoder = sanitizeMeta(cleanText(em[1]))
 			}
 
 			episodes := c.extractEpisodeItems(liHTML, quality, encoder, grp.Kind)
@@ -451,7 +452,7 @@ func (c *Client) parseDownloadLists(scope string) []model.DownloadGroup {
 			}
 			encoder := ""
 			if em := reEncoderText.FindStringSubmatch(liHTML); len(em) > 1 {
-				encoder = cleanText(em[1])
+				encoder = sanitizeMeta(cleanText(em[1]))
 			}
 
 			mediaURL := extractMovieDirectURL(liHTML)
@@ -593,4 +594,41 @@ func filenameFromURL(raw string) string {
 		return decoded
 	}
 	return base
+}
+
+func sanitizeMeta(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch low {
+	case "-", "--", "---", "—", "–", ".", "..", "...", ".-.", "?",
+		"n/a", "na", "none", "null", "unknown", "نامشخص", "ندارد", "0", "0%", "0 دقیقه":
+		return ""
+	}
+	hasAlphaNum := false
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			hasAlphaNum = true
+			break
+		}
+	}
+	if !hasAlphaNum {
+		return ""
+	}
+	return s
+}
+
+func sanitizeRating(s string) string {
+	s = sanitizeMeta(s)
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if (r >= '1' && r <= '9') || (r >= '۱' && r <= '۹') {
+			return s
+		}
+	}
+	return ""
 }

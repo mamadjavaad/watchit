@@ -30,26 +30,36 @@ func (a *App) renderSearch() {
 
 	y := headerHeight + 22 - a.scrollY
 
-	title := fmt.Sprintf("Search results for \"%s\"", a.searchQuery)
-	winui.DrawText(title, winui.Rect{X: padX, Y: y, W: contentW, H: 32}, 20, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+	title := fmt.Sprintf("نتایج جستجو برای «%s»", a.searchQuery)
+	winui.DrawText(title, winui.Rect{X: padX, Y: y, W: contentW, H: 32}, 20, 700, ColText, alignRightEdge(title), winui.VAlignCenter, false, true)
 	y += 46
 
 	if loading {
 		a.drawScaledGlow(w*0.5, h*0.5, 160, 160, a.theme.Preset.Glow, 0.14)
 		winui.DrawSpinner(w*0.5, h*0.48, 24, 3.2, a.spinAngle, accent)
-		winui.DrawText("Searching catalog...", winui.Rect{X: 0, Y: h*0.5 + 16, W: w, H: 26}, 14, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, false)
+		winui.DrawText("در حال جستجو...", winui.Rect{X: 0, Y: h*0.5 + 16, W: w, H: 26}, 14, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, true)
 		a.maxScrollY = 0
 		return
 	}
 
 	if errMsg != "" {
-		winui.DrawText("Search error: "+errMsg, winui.Rect{X: padX, Y: y + 20, W: contentW, H: 40}, 14, 500, ColCrimson, winui.AlignLeading, winui.VAlignCenter, true, false)
+		card := winui.Rect{X: w*0.5 - 230, Y: h*0.36, W: 460, H: 176}
+		a.drawGlassPanel(card, 16, 0.4, ColCrimson)
+		winui.DrawText("خطا در جستجو", winui.Rect{X: card.X + 24, Y: card.Y + 24, W: card.W - 48, H: 28}, 16, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
+		winui.DrawText(errMsg, winui.Rect{X: card.X + 24, Y: card.Y + 56, W: card.W - 48, H: 46}, 12.5, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, true)
+		retryR := winui.Rect{X: card.X + card.W*0.5 - 74, Y: card.Y + 116, W: 148, H: 38}
+		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13.5, a.getHover("srch:retry"), true, accent)
+		a.registerHit("srch:retry", retryR, true, func(_, _ float32) {
+			a.scraper.ClearCache()
+			a.triggerSearch(true)
+		})
 		a.maxScrollY = 0
 		return
 	}
 
 	if len(items) == 0 {
-		winui.DrawText("No results found. Try another movie or series title.", winui.Rect{X: padX, Y: y + 20, W: contentW, H: 32}, 15, 500, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+		emptyMsg := "نتیجه‌ای یافت نشد. عنوان دیگری را امتحان کنید."
+		winui.DrawText(emptyMsg, winui.Rect{X: padX, Y: y + 20, W: contentW, H: 32}, 15, 500, ColTextMuted, alignRightEdge(emptyMsg), winui.VAlignCenter, false, true)
 		a.maxScrollY = 0
 		return
 	}
@@ -57,9 +67,9 @@ func (a *App) renderSearch() {
 	const (
 		minCardW = float32(166)
 		gapX     = float32(18)
-		gapY     = float32(22)
+		gapY     = float32(28)
 		cardH    = float32(246)
-		footerH  = float32(56)
+		footerH  = float32(68)
 	)
 	cols := int((contentW + gapX) / (minCardW + gapX))
 	if cols < 2 {

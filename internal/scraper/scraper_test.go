@@ -46,14 +46,19 @@ func TestParseHome(t *testing.T) {
 }
 
 func TestParseSearchJSON(t *testing.T) {
-	raw := `[{"post_id":11991,"title":"The <em>Batman</em>","title_fa":"بتمن","url":"/11991/tt1877830/","image":"/wp-content/uploads/2022/05/batman.jpg","rating":8,"year":"2022","type":"post","meta_data":"فیلم - 2022","is_dubbled":true,"is_hardsub":false}]`
+	raw := `[
+		{"post_id":0,"title":"Tom","url":"/actors/tom/","type":"","meta_data":"بازیگر"},
+		{"post_id":11991,"title":"The <em>Batman</em>","title_fa":"بتمن","url":"/11991/tt1877830/","image":"/wp-content/uploads/2022/05/batman.jpg","rating":8,"year":"2022","type":"post","meta_data":"فیلم - 2022","is_dubbled":true,"is_hardsub":false},
+		{"post_id":0,"title":"Tom Botchii","url":"/directors/tom-botchii/","type":"","meta_data":"بازیگر"},
+		{"post_id":2001,"title":"Jack Ryan","url":"/series/jack-ryan/","type":"series","meta_data":"سریال - 2018"}
+	]`
 	c := NewClient()
 	items, err := c.ParseSearchJSON([]byte(raw))
 	if err != nil {
 		t.Fatalf("ParseSearchJSON failed: %v", err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("expected 1 item, got %d", len(items))
+	if len(items) != 2 {
+		t.Fatalf("expected 2 movie/series items (actors filtered out), got %d: %+v", len(items), items)
 	}
 	it := items[0]
 	if it.Title != "The Batman" || it.URL != "https://www.myf2mi.top/11991/tt1877830/" {
@@ -64,6 +69,9 @@ func TestParseSearchJSON(t *testing.T) {
 	}
 	if it.Rating != "8" || !it.IsDubbed || it.Type != "movie" {
 		t.Fatalf("unexpected flags: %+v", it)
+	}
+	if items[1].Type != "series" || items[1].Title != "Jack Ryan" {
+		t.Fatalf("unexpected series search item: %+v", items[1])
 	}
 }
 
@@ -155,6 +163,19 @@ func TestParseMovieAndSeriesDetails(t *testing.T) {
 	eps := ParseDirectoryListing("https://cdn.example.top/Series/The.Batman/S01/", dirHTML)
 	if len(eps) != 2 || eps[0].URL != "https://cdn.example.top/Series/The.Batman/S01/The.Batman.S01E01.720p.mkv" {
 		t.Fatalf("unexpected directory listing: %+v", eps)
+	}
+
+	placeholderHTML := `<section id="post-intro">
+		<h1 class="entry-title">Unknown Film</h1>
+		<a href="https://www.imdb.com/title/tt0000001"><strong>-</strong>/10</a>
+		<span class="feedback-satisfaction">0%</span>
+		<div>زمان : -</div>
+		<div>رده‌سنی : نامشخص</div>
+		<div>کشور سازنده :</span> .-.</div>
+	</section>`
+	ph := c.ParseDetail("https://www.myf2mi.top/9999/unknown/", placeholderHTML)
+	if ph.Rating != "" || ph.Satisfaction != "" || ph.Runtime != "" || ph.AgeRating != "" || ph.Country != "" {
+		t.Fatalf("expected placeholder metadata to be sanitized to empty, got: %+v", ph)
 	}
 }
 

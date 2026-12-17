@@ -36,6 +36,16 @@ void wi_fill_linear_grad_rect(float x, float y, float w, float h, float rx,
 void wi_fill_diag_grad_rect(float x, float y, float w, float h, float rx,
                             float r0, float g0, float b0, float a0,
                             float r1, float g1, float b1, float a1);
+void wi_fill_angle_grad_rect(float x, float y, float w, float h, float rx,
+                             float angleDeg, float stop1Pos,
+                             float r0, float g0, float b0, float a0,
+                             float r1, float g1, float b1, float a1);
+void wi_fill_grad4_rect(float x, float y, float w, float h, float rx, int vertical,
+                        float p1, float p2,
+                        float r0, float g0, float b0, float a0,
+                        float r1, float g1, float b1, float a1,
+                        float r2, float g2, float b2, float a2,
+                        float r3, float g3, float b3, float a3);
 void wi_fill_circle(float cx, float cy, float radius, float r, float g, float b, float a);
 void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW, float r, float g, float b, float a);
 void wi_draw_radial_glow(float cx, float cy, float rx, float ry, float r, float g, float b, float innerAlpha);
@@ -52,6 +62,9 @@ void  wi_draw_text(const char* text_utf8, float x, float y, float w, float h,
                    float fontSize, int weight,
                    float r, float g, float b, float a,
                    int align, int vAlign, int wrap, int autoRTL);
+void  wi_draw_brand_text(const char* text_utf8, float x, float y, float w, float h,
+                         float fontSize, float letterSpacing,
+                         float r, float g, float b, float a);
 float wi_measure_text_height(const char* text_utf8, float maxW, float fontSize, int weight, int autoRTL);
 float wi_measure_text_width(const char* text_utf8, float fontSize, int weight);
 

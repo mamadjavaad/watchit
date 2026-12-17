@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	DefaultAccentID  = "netflix_red"
+	DefaultAccentID  = "midnight_indigo"
 	DefaultGlowLevel = "cinema"
 )
 

@@ -66,6 +66,7 @@ const (
 	IconSkipFwd        = 16
 	IconCopy           = 17
 	IconCheck          = 18
+	IconGear           = 19
 )
 
 // Color represents normalized RGBA [0..1].
@@ -228,6 +229,30 @@ func FillDiagGradRect(r Rect, radius float32, c0, c1 Color) {
 	)
 }
 
+func FillAngleGradRect(r Rect, radius, angleDeg, stop1Pos float32, c0, c1 Color) {
+	C.wi_fill_angle_grad_rect(
+		C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H), C.float(radius),
+		C.float(angleDeg), C.float(stop1Pos),
+		C.float(c0.R), C.float(c0.G), C.float(c0.B), C.float(c0.A),
+		C.float(c1.R), C.float(c1.G), C.float(c1.B), C.float(c1.A),
+	)
+}
+
+func FillGrad4Rect(r Rect, radius float32, vertical bool, p1, p2 float32, c0, c1, c2, c3 Color) {
+	v := 0
+	if vertical {
+		v = 1
+	}
+	C.wi_fill_grad4_rect(
+		C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H), C.float(radius),
+		C.int(v), C.float(p1), C.float(p2),
+		C.float(c0.R), C.float(c0.G), C.float(c0.B), C.float(c0.A),
+		C.float(c1.R), C.float(c1.G), C.float(c1.B), C.float(c1.A),
+		C.float(c2.R), C.float(c2.G), C.float(c2.B), C.float(c2.A),
+		C.float(c3.R), C.float(c3.G), C.float(c3.B), C.float(c3.A),
+	)
+}
+
 func FillCircle(cx, cy, radius float32, c Color) {
 	C.wi_fill_circle(C.float(cx), C.float(cy), C.float(radius), C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A))
 }
@@ -277,6 +302,17 @@ func DrawText(text string, r Rect, fontSize float32, weight int, c Color, align,
 		C.float(fontSize), C.int(weight),
 		C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A),
 		C.int(align), C.int(vAlign), C.int(wInt), C.int(rtlInt))
+}
+
+func DrawBrandText(text string, r Rect, fontSize, letterSpacing float32, c Color) {
+	if text == "" {
+		return
+	}
+	cs := C.CString(text)
+	defer C.free(unsafe.Pointer(cs))
+	C.wi_draw_brand_text(cs, C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H),
+		C.float(fontSize), C.float(letterSpacing),
+		C.float(c.R), C.float(c.G), C.float(c.B), C.float(c.A))
 }
 
 func MeasureTextHeight(text string, maxW, fontSize float32, weight int, autoRTL bool) float32 {

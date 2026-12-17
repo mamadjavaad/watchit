@@ -147,4 +147,23 @@ func TestSoftSubtitlesStreaming(t *testing.T) {
 	if !sawSecond {
 		t.Fatalf("did not observe second soft subtitle cue after seek; snapshot=%+v", pl.Snapshot())
 	}
+
+	// OpenAt should start directly around the requested timestamp and deliver matching subtitle cue
+	pl.OpenAt(mkvPath, "OpenAt Test", 1.8)
+	var sawOpenAtCue bool
+	deadline = time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.State == StateError {
+			t.Fatalf("player error after OpenAt: %s", snap.ErrorMsg)
+		}
+		if snap.Position >= 1.5 && snap.ActiveSub == "تست زیرنویس دوم" {
+			sawOpenAtCue = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawOpenAtCue {
+		t.Fatalf("did not observe OpenAt position/subtitle cue; snapshot=%+v", pl.Snapshot())
+	}
 }

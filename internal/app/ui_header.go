@@ -34,54 +34,57 @@ func (a *App) renderHeader() {
 		winui.FillRect(winui.Rect{X: 0, Y: headerHeight - 1, W: w, H: 1}, ColBorder.WithAlpha(0.10*solidT))
 	}
 
-	// Left: Bold WATCHIT wordmark acts directly as Home button
+	// Left: Audiowide WATCHIT wordmark acts directly as Home button
 	x := padX
-	brandRect := winui.Rect{X: x, Y: 16, W: 118, H: 40}
+	brandRect := winui.Rect{X: x, Y: 14, W: 162, H: 44}
 	brandHover := a.getHover("hdr:brand")
-	a.drawScaledGlow(brandRect.X+54, 36, 70, 22, a.theme.Preset.Glow, 0.14+0.12*brandHover)
-	winui.DrawText("WATCHIT", brandRect, 22, 700, accent, winui.AlignLeading, winui.VAlignCenter, false, false)
+	a.drawScaledGlow(brandRect.X+68, 36, 86, 24, a.theme.Preset.Glow, 0.16+0.14*brandHover)
+	brandCol := lerpColor(accent, a.theme.Preset.Hover, brandHover)
+	if a.theme.Preset.UseGradient {
+		brandCol = lerpColor(winui.RGBA(244, 246, 252, 1.0), winui.RGBA(255, 255, 255, 1.0), brandHover)
+	}
+	winui.DrawBrandText("WATCHIT", winui.Rect{X: brandRect.X, Y: brandRect.Y + 1.5, W: brandRect.W, H: brandRect.H}, 22, 2.0, winui.RGBA(0, 0, 0, 0.62))
+	winui.DrawBrandText("WATCHIT", brandRect, 22, 2.0, brandCol)
 	a.registerHit("hdr:brand", brandRect, true, func(_, _ float32) {
 		a.view = ViewHome
 		a.scrollY = 0
 		a.targetScrollY = 0
 		a.settingsOpen = false
 	})
-	x += 128
+	x += 170
 
-	// Right: Refresh circle + Theme pill button
-	themeW := float32(98)
-	refSz := float32(34)
-	themeRect := winui.Rect{X: w - padX - themeW, Y: 19, W: themeW, H: 34}
-	refRect := winui.Rect{X: themeRect.X - 10 - refSz, Y: 19, W: refSz, H: refSz}
-
-	a.drawIconCircle(refRect, winui.IconRefresh, 15, a.getHover("hdr:refresh"), ColTextMuted, ColPillBg)
-	a.registerHit("hdr:refresh", refRect, true, func(_, _ float32) {
-		if a.view == ViewDetail && a.detail != nil {
-			a.scraper.ClearCache()
-			a.openDetail(a.detail.URL)
-		} else {
-			a.loadHome(true)
-		}
-	})
+	// Right: Icon-only Settings Gear circle button
+	gearSz := float32(38)
+	gearRect := winui.Rect{X: w - padX - gearSz, Y: 17, W: gearSz, H: gearSz}
+	gearCX := gearRect.X + gearSz*0.5
+	gearCY := gearRect.Y + gearSz*0.5
 
 	thHover := a.getHover("hdr:settings")
 	if a.settingsOpen {
-		a.drawPillButton(themeRect, "Theme", winui.IconSliders, 12.5, thHover, true, accent)
+		a.drawScaledGlow(gearCX, gearCY, gearSz*0.9, gearSz*0.9, a.theme.Preset.Glow, 0.24+0.14*thHover)
+		if a.theme.Preset.UseGradient {
+			a.fillPresetGradient(gearRect, gearSz*0.5, thHover, 1.0)
+			winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, winui.RGBA(120, 148, 224, 0.55))
+		} else {
+			winui.FillRoundedRect(gearRect, gearSz*0.5, lerpColor(accent, a.theme.Preset.Hover, thHover))
+		}
+		winui.DrawIcon(winui.IconGear, gearCX, gearCY, 18, 1.65, a.theme.Preset.OnAccent)
 	} else {
-		bg := lerpColor(winui.RGBA(28, 28, 32, 0.92), winui.RGBA(44, 44, 50, 0.98), thHover)
-		winui.FillRoundedRect(themeRect, 17, bg)
-		winui.StrokeRoundedRect(themeRect, 17, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
-		winui.FillCircle(themeRect.X+19, themeRect.Y+17, 6, accent)
-		winui.DrawText("Theme", winui.Rect{X: themeRect.X + 31, Y: themeRect.Y, W: themeRect.W - 38, H: themeRect.H},
-			12.5, 600, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
+		if thHover > 0.02 {
+			a.drawScaledGlow(gearCX, gearCY, gearSz*0.85, gearSz*0.85, a.theme.Preset.Glow, 0.16*thHover)
+		}
+		bg := lerpColor(ColPillBg, winui.RGBA(44, 44, 50, 0.96), thHover)
+		winui.FillRoundedRect(gearRect, gearSz*0.5, bg)
+		winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
+		winui.DrawIcon(winui.IconGear, gearCX, gearCY, 18, 1.65, lerpColor(ColTextMuted, ColText, thHover))
 	}
-	a.registerHit("hdr:settings", themeRect, true, func(_, _ float32) {
+	a.registerHit("hdr:settings", gearRect, true, func(_, _ float32) {
 		a.settingsOpen = !a.settingsOpen
 		winui.SetAnimTimer(true)
 	})
 
 	// Center: Floating Dark Pill Search Bar
-	maxRight := refRect.X - 16
+	maxRight := gearRect.X - 16
 	availW := maxRight - x - 16
 	sbW := availW
 	if sbW > 480 {
@@ -120,15 +123,20 @@ func (a *App) renderHeader() {
 
 	textRect := winui.Rect{X: sbRect.X + 40, Y: sbRect.Y, W: sbRect.W - 76, H: sbRect.H}
 	if a.searchQuery == "" {
-		winui.DrawText("Search movies & series... (Ctrl+F)", textRect, 13.5, 400, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+		ph := "جستجوی فیلم و سریال... (Ctrl+F)"
+		winui.DrawText(ph, textRect, 13.5, 400, ColTextDim, alignRightEdge(ph), winui.VAlignCenter, false, true)
 	} else {
-		winui.DrawText(a.searchQuery, textRect, 13.5, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+		winui.DrawText(a.searchQuery, textRect, 13.5, 500, ColText, alignRightEdge(a.searchQuery), winui.VAlignCenter, false, true)
 		if a.searchFocused && (time.Now().UnixMilli()/500)%2 == 0 {
 			tw := winui.MeasureTextWidth(a.searchQuery, 13.5, 500)
-			cx := textRect.X + tw + 2
-			if cx < textRect.X+textRect.W-4 {
-				winui.FillRect(winui.Rect{X: cx, Y: sbRect.Y + 12, W: 1.5, H: 18}, accent)
+			cx := textRect.X + textRect.W - 2
+			if hasRTL(a.searchQuery) {
+				cx = textRect.X + textRect.W - tw - 2
+				if cx < textRect.X+4 {
+					cx = textRect.X + 4
+				}
 			}
+			winui.FillRect(winui.Rect{X: cx, Y: sbRect.Y + 12, W: 1.5, H: 18}, accent)
 		}
 	}
 	a.registerHit("hdr:search", sbRect, true, func(_, _ float32) {

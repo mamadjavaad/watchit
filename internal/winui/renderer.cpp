@@ -717,6 +717,75 @@ void wi_fill_diag_grad_rect(float x, float y, float w, float h, float rx,
     col->Release();
 }
 
+void wi_fill_angle_grad_rect(float x, float y, float w, float h, float rx,
+                             float angleDeg, float stop1Pos,
+                             float r0, float g0, float b0, float a0,
+                             float r1, float g1, float b1, float a1) {
+    if (!g_rt) return;
+    if (stop1Pos < 0.01f) stop1Pos = 0.01f;
+    if (stop1Pos > 1.0f) stop1Pos = 1.0f;
+    D2D1_GRADIENT_STOP stops[2] = {
+        {0.0f, D2D1::ColorF(r0, g0, b0, a0)},
+        {stop1Pos, D2D1::ColorF(r1, g1, b1, a1)},
+    };
+    ID2D1GradientStopCollection* col = NULL;
+    if (FAILED(g_rt->CreateGradientStopCollection(stops, 2, &col))) return;
+
+    const float kRad = angleDeg * (3.14159265f / 180.0f);
+    const float ux = sinf(kRad);
+    const float uy = -cosf(kRad);
+    const float cx = x + w * 0.5f;
+    const float cy = y + h * 0.5f;
+    const float halfLen = (fabsf(w * ux) + fabsf(h * uy)) * 0.5f;
+    D2D1_POINT_2F p0 = D2D1::Point2F(cx - ux * halfLen, cy - uy * halfLen);
+    D2D1_POINT_2F p1 = D2D1::Point2F(cx + ux * halfLen, cy + uy * halfLen);
+
+    ID2D1LinearGradientBrush* brush = NULL;
+    if (SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(p0, p1), col, &brush))) {
+        if (rx > 0.5f) {
+            g_rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, rx), brush);
+        } else {
+            g_rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush);
+        }
+        brush->Release();
+    }
+    col->Release();
+}
+
+void wi_fill_grad4_rect(float x, float y, float w, float h, float rx, int vertical,
+                        float p1, float p2,
+                        float r0, float g0, float b0, float a0,
+                        float r1, float g1, float b1, float a1,
+                        float r2, float g2, float b2, float a2,
+                        float r3, float g3, float b3, float a3) {
+    if (!g_rt) return;
+    if (p1 < 0.0f) p1 = 0.0f;
+    if (p1 > 1.0f) p1 = 1.0f;
+    if (p2 < p1) p2 = p1;
+    if (p2 > 1.0f) p2 = 1.0f;
+    D2D1_GRADIENT_STOP stops[4] = {
+        {0.0f, D2D1::ColorF(r0, g0, b0, a0)},
+        {p1,   D2D1::ColorF(r1, g1, b1, a1)},
+        {p2,   D2D1::ColorF(r2, g2, b2, a2)},
+        {1.0f, D2D1::ColorF(r3, g3, b3, a3)},
+    };
+    ID2D1GradientStopCollection* col = NULL;
+    if (FAILED(g_rt->CreateGradientStopCollection(stops, 4, &col))) return;
+
+    D2D1_POINT_2F pt0 = D2D1::Point2F(x, y);
+    D2D1_POINT_2F pt1 = vertical ? D2D1::Point2F(x, y + h) : D2D1::Point2F(x + w, y);
+    ID2D1LinearGradientBrush* brush = NULL;
+    if (SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(pt0, pt1), col, &brush))) {
+        if (rx > 0.5f) {
+            g_rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), rx, rx), brush);
+        } else {
+            g_rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush);
+        }
+        brush->Release();
+    }
+    col->Release();
+}
+
 void wi_fill_circle(float cx, float cy, float radius, float r, float g, float b, float a) {
     if (!g_rt || !g_solidBrush || a <= 0.001f || radius <= 0.1f) return;
     g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
@@ -969,6 +1038,45 @@ void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW
         DrawPolyline(ch, 3, strokeW);
         break;
     }
+
+    case 19: { // IconGear (minimal 6-tooth outline gear)
+        const float kPi = 3.14159265f;
+        const int teeth = 6;
+        const float rIn = s * 0.60f;
+        const float rOut = s * 0.88f;
+        const float rHole = s * 0.27f;
+        const float halfTooth = 0.16f;
+        const float halfBase = 0.28f;
+
+        ID2D1PathGeometry* path = NULL;
+        if (SUCCEEDED(g_d2dFactory->CreatePathGeometry(&path))) {
+            ID2D1GeometrySink* sink = NULL;
+            if (SUCCEEDED(path->Open(&sink))) {
+                for (int i = 0; i < teeth; i++) {
+                    float a = -kPi * 0.5f + (2.0f * kPi * (float)i) / (float)teeth;
+                    D2D1_POINT_2F p0 = D2D1::Point2F(cx + cosf(a - halfBase) * rIn,  cy + sinf(a - halfBase) * rIn);
+                    D2D1_POINT_2F p1 = D2D1::Point2F(cx + cosf(a - halfTooth) * rOut, cy + sinf(a - halfTooth) * rOut);
+                    D2D1_POINT_2F p2 = D2D1::Point2F(cx + cosf(a + halfTooth) * rOut, cy + sinf(a + halfTooth) * rOut);
+                    D2D1_POINT_2F p3 = D2D1::Point2F(cx + cosf(a + halfBase) * rIn,  cy + sinf(a + halfBase) * rIn);
+                    if (i == 0) {
+                        sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+                    } else {
+                        sink->AddLine(p0);
+                    }
+                    sink->AddLine(p1);
+                    sink->AddLine(p2);
+                    sink->AddLine(p3);
+                }
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                sink->Release();
+                g_rt->DrawGeometry(path, g_solidBrush, strokeW, g_roundStroke);
+            }
+            path->Release();
+        }
+        g_rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rHole, rHole), g_solidBrush, strokeW);
+        break;
+    }
     }
 }
 
@@ -1135,6 +1243,73 @@ void wi_draw_text(const char* text_utf8, float x, float y, float w, float h,
     g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
     g_rt->DrawTextLayout(D2D1::Point2F(x, y), layout, g_solidBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     layout->Release();
+}
+
+void wi_draw_brand_text(const char* text_utf8, float x, float y, float w, float h,
+                        float fontSize, float letterSpacing,
+                        float r, float g, float b, float a) {
+    if (!g_rt || !g_solidBrush || !g_dwFactory || !text_utf8 || !*text_utf8 || a <= 0.001f) return;
+    std::wstring ws = Utf8ToWide(text_utf8);
+    if (ws.empty()) return;
+
+    IDWriteTextFormat* fmt = NULL;
+    if (g_persianFonts != NULL) {
+        g_dwFactory->CreateTextFormat(
+            L"Audiowide", g_persianFonts, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            fontSize, L"en-US", &fmt
+        );
+    }
+    if (!fmt) {
+        g_dwFactory->CreateTextFormat(
+            L"Bahnschrift", NULL, DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            fontSize, L"en-US", &fmt
+        );
+    }
+    if (!fmt) {
+        if (FAILED(g_dwFactory->CreateTextFormat(
+                L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                fontSize, L"en-US", &fmt))) {
+            return;
+        }
+    }
+
+    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+    g_solidBrush->SetColor(D2D1::ColorF(r, g, b, a));
+
+    if (letterSpacing > 0.01f) {
+        float curX = x;
+        for (size_t i = 0; i < ws.size(); i++) {
+            if (curX > x + w) break;
+            std::wstring ch(1, ws[i]);
+            IDWriteTextLayout* layout = NULL;
+            if (SUCCEEDED(g_dwFactory->CreateTextLayout(ch.c_str(), 1, fmt, 1000.0f, h > 1.0f ? h : 1.0f, &layout))) {
+                g_rt->DrawTextLayout(D2D1::Point2F(curX, y), layout, g_solidBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                DWRITE_TEXT_METRICS m;
+                if (SUCCEEDED(layout->GetMetrics(&m))) {
+                    curX += m.widthIncludingTrailingWhitespace + letterSpacing;
+                } else {
+                    curX += fontSize * 0.5f + letterSpacing;
+                }
+                layout->Release();
+            }
+        }
+    } else {
+        IDWriteTextLayout* layout = NULL;
+        if (SUCCEEDED(g_dwFactory->CreateTextLayout(ws.c_str(), (UINT32)ws.size(), fmt,
+                                                    w > 1.0f ? w : 1.0f,
+                                                    h > 1.0f ? h : 1.0f,
+                                                    &layout))) {
+            g_rt->DrawTextLayout(D2D1::Point2F(x, y), layout, g_solidBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            layout->Release();
+        }
+    }
+    fmt->Release();
 }
 
 float wi_measure_text_height(const char* text_utf8, float maxW, float fontSize, int weight, int autoRTL) {

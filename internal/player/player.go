@@ -213,7 +213,15 @@ func (p *Player) CopyLatestFrame(lastSeq uint64, dst []byte) (seq uint64, w, h i
 
 // Open probes mediaURL and starts playback from the beginning.
 func (p *Player) Open(mediaURL, title string) {
+	p.OpenAt(mediaURL, title, 0)
+}
+
+// OpenAt probes mediaURL and starts playback directly at startSec seconds.
+func (p *Player) OpenAt(mediaURL, title string, startSec float64) {
 	p.Stop()
+	if startSec < 0 {
+		startSec = 0
+	}
 
 	p.mu.Lock()
 	if p.ffmpegPath == "" || p.ffprobePath == "" {
@@ -232,8 +240,8 @@ func (p *Player) Open(mediaURL, title string) {
 	gen := p.sessionGen
 	p.title = title
 	p.mediaURL = mediaURL
-	p.position = 0
-	p.seekBase = 0
+	p.position = startSec
+	p.seekBase = startSec
 	p.audioIndex = 0
 	p.subIndex = -1
 	p.lastSubIndex = -1
@@ -275,12 +283,17 @@ func (p *Player) Open(mediaURL, title string) {
 			return
 		}
 		p.info = info
+		if info.Duration > 2 && startSec >= info.Duration-1 {
+			startSec = 0
+			p.position = 0
+			p.seekBase = 0
+		}
 		defSub := PickDefaultSubTrack(info.SubTracks)
 		p.subIndex = defSub
 		p.lastSubIndex = defSub
 		p.mu.Unlock()
 
-		p.runStream(ctx, gen, 0)
+		p.runStream(ctx, gen, startSec)
 	}()
 }
 

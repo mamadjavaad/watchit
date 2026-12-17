@@ -103,6 +103,7 @@ type App struct {
 
 	// Detail view
 	detail        *model.MediaDetail
+	detailURL     string
 	detailLoading bool
 	detailErr     string
 	detailGen     uint64
@@ -113,6 +114,10 @@ type App struct {
 	// Player UI state
 	playlist        []model.DownloadItem
 	playlistIdx     int
+	playPrefixTitle string
+	qualityOptions  []model.QualityOption
+	qualityIdx      int
+	qualityMenuOpen bool
 	lastVideoSeq    uint64
 	videoScratch    []byte
 	seekBarRect     winui.Rect
@@ -291,10 +296,22 @@ func (a *App) triggerSearch(immediate bool) {
 }
 
 func (a *App) openDetail(pageURL string) {
+	a.loadDetail(pageURL, true, false)
+}
+
+func (a *App) reloadDetail() {
+	if a.detailURL != "" {
+		a.loadDetail(a.detailURL, false, true)
+	}
+}
+
+func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 	if pageURL == "" {
 		return
 	}
-	a.pushHistory()
+	if pushHist {
+		a.pushHistory()
+	}
 	a.view = ViewDetail
 	a.scrollY = 0
 	a.targetScrollY = 0
@@ -304,8 +321,12 @@ func (a *App) openDetail(pageURL string) {
 	delete(a.rowTargetX, "det:related")
 
 	a.dataMu.Lock()
+	if forceRefresh {
+		a.scraper.ClearCache()
+	}
 	a.detailGen++
 	gen := a.detailGen
+	a.detailURL = pageURL
 	a.detail = nil
 	a.detailLoading = true
 	a.detailErr = ""
@@ -366,6 +387,17 @@ func (a *App) expandFolder(dirURL string) {
 	}()
 }
 
+func formatPlayTitle(prefixTitle string, item model.DownloadItem) string {
+	fullTitle := item.Label
+	if prefixTitle != "" && !strings.Contains(strings.ToLower(item.Label), strings.ToLower(prefixTitle)) {
+		fullTitle = prefixTitle + " — " + item.Label
+	}
+	if item.Quality != "" && !strings.Contains(fullTitle, item.Quality) {
+		fullTitle += "  [" + item.Quality + "]"
+	}
+	return fullTitle
+}
+
 func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle string) {
 	if idx < 0 || idx >= len(items) {
 		return
@@ -377,20 +409,63 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 	a.view = ViewPlayer
 	a.settingsOpen = false
 	a.trackMenuOpen = false
-	a.playlist = items
-	a.playlistIdx = idx
+	a.qualityMenuOpen = false
+	if prefixTitle != "" {
+		a.playPrefixTitle = prefixTitle
+	}
+
+	a.dataMu.Lock()
+	det := a.detail
+	var foldersCopy map[string][]model.DownloadItem
+	if len(a.folderItems) > 0 {
+		foldersCopy = make(map[string][]model.DownloadItem, len(a.folderItems))
+		for k, v := range a.folderItems {
+			foldersCopy[k] = v
+		}
+	}
+	a.dataMu.Unlock()
+
+	opts, activeIdx := model.CollectQualityOptions(det, foldersCopy, item)
+	a.qualityOptions = opts
+	a.qualityIdx = activeIdx
+
+	if activeIdx >= 0 && activeIdx < len(opts) && len(opts[activeIdx].Playlist) > 0 {
+		a.playlist = opts[activeIdx].Playlist
+		a.playlistIdx = opts[activeIdx].PlaylistIdx
+	} else {
+		a.playlist = items
+		a.playlistIdx = idx
+	}
 	a.lastVideoSeq = 0
 	a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
 
-	fullTitle := item.Label
-	if prefixTitle != "" && !strings.Contains(strings.ToLower(item.Label), strings.ToLower(prefixTitle)) {
-		fullTitle = prefixTitle + " — " + item.Label
+	a.player.Open(item.URL, formatPlayTitle(a.playPrefixTitle, item))
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+}
+
+func (a *App) switchQuality(optIdx int) {
+	if optIdx < 0 || optIdx >= len(a.qualityOptions) {
+		return
 	}
-	if item.Quality != "" && !strings.Contains(fullTitle, item.Quality) {
-		fullTitle += "  [" + item.Quality + "]"
+	if optIdx == a.qualityIdx {
+		a.qualityMenuOpen = false
+		return
+	}
+	opt := a.qualityOptions[optIdx]
+	curPos := a.player.Snapshot().Position
+	a.qualityIdx = optIdx
+	a.qualityMenuOpen = false
+	a.lastVideoSeq = 0
+	a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+
+	if len(opt.Playlist) > 0 {
+		a.playlist = opt.Playlist
+		a.playlistIdx = opt.PlaylistIdx
 	}
 
-	a.player.Open(item.URL, fullTitle)
+	a.player.OpenAt(opt.Item.URL, formatPlayTitle(a.playPrefixTitle, opt.Item), curPos)
+	a.showToast("تغییر کیفیت به " + opt.ShortLabel)
 	winui.SetAnimTimer(true)
 	winui.RequestRedraw()
 }
@@ -410,6 +485,7 @@ func (a *App) pushHistory() {
 func (a *App) goBack() {
 	if a.view == ViewPlayer {
 		a.trackMenuOpen = false
+		a.qualityMenuOpen = false
 		if winui.IsFullscreen() {
 			winui.ToggleFullscreen()
 		}
@@ -429,6 +505,7 @@ func (a *App) goBack() {
 	a.targetScrollY = prev.scrollY
 	if prev.detail != nil {
 		a.detail = prev.detail
+		a.detailURL = prev.detail.URL
 	}
 	winui.RequestRedraw()
 }
@@ -728,8 +805,9 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	if a.view == ViewPlayer {
-		if a.trackMenuOpen {
+		if a.trackMenuOpen || a.qualityMenuOpen {
 			a.trackMenuOpen = false
+			a.qualityMenuOpen = false
 		} else {
 			a.player.TogglePause()
 		}
@@ -797,18 +875,22 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		case 'C', 'c', 'S', 's':
 			if len(a.player.Snapshot().SubTracks) > 0 {
 				if a.player.ToggleSubtitles() {
-					a.showToast("Subtitles: On")
+					a.showToast("زیرنویس: روشن")
 				} else {
-					a.showToast("Subtitles: Off")
+					a.showToast("زیرنویس: خاموش")
 				}
 			} else {
-				a.showToast("No embedded subtitles in this stream")
+				a.showToast("این ویدیو زیرنویس داخلی ندارد")
 			}
+		case 'Q', 'q':
+			a.trackMenuOpen = false
+			a.qualityMenuOpen = !a.qualityMenuOpen
 		case 'F', 'f', winui.VKF11:
 			winui.ToggleFullscreen()
 		case winui.VKEscape:
-			if a.trackMenuOpen {
+			if a.trackMenuOpen || a.qualityMenuOpen {
 				a.trackMenuOpen = false
+				a.qualityMenuOpen = false
 			} else if winui.IsFullscreen() {
 				winui.ToggleFullscreen()
 			} else {
@@ -872,7 +954,15 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 			a.goBack()
 		}
 	case winui.VKF5:
-		a.loadHome(true)
+		switch a.view {
+		case ViewDetail:
+			a.reloadDetail()
+		case ViewSearch:
+			a.scraper.ClearCache()
+			a.triggerSearch(true)
+		default:
+			a.loadHome(true)
+		}
 	case winui.VKF11:
 		winui.ToggleFullscreen()
 	case winui.VKDown:

@@ -71,6 +71,9 @@ func (c *Client) ParseSearchJSON(data []byte) ([]model.SearchItem, error) {
 	}
 	out := make([]model.SearchItem, 0, len(hits))
 	for _, h := range hits {
+		if isSearchPersonOrNonMedia(h) {
+			continue
+		}
 		itemType := "movie"
 		if strings.EqualFold(string(h.Type), "series") || strings.Contains(string(h.URL), "/series/") {
 			itemType = "series"
@@ -98,4 +101,33 @@ func (c *Client) ParseSearchJSON(data []byte) ([]model.SearchItem, error) {
 		})
 	}
 	return out, nil
+}
+
+func isSearchPersonOrNonMedia(h rawSearchHit) bool {
+	u := strings.ToLower(strings.TrimSpace(string(h.URL)))
+	if u == "" {
+		return true
+	}
+	for _, seg := range []string{
+		"/actors/", "/actor/",
+		"/directors/", "/director/",
+		"/persons/", "/person/",
+		"/writers/", "/stars/",
+		"/genres/", "/collection/",
+	} {
+		if strings.Contains(u, seg) {
+			return true
+		}
+	}
+	typ := strings.ToLower(strings.TrimSpace(string(h.Type)))
+	if typ != "" && typ != "post" && typ != "movie" && typ != "series" {
+		return true
+	}
+	if typ == "" {
+		meta := cleanText(string(h.MetaData))
+		if meta == "بازیگر" || meta == "کارگردان" || meta == "نویسنده" {
+			return true
+		}
+	}
+	return false
 }

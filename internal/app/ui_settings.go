@@ -40,22 +40,25 @@ func (a *App) renderSettingsDrawer() {
 	y := float32(22)
 
 	// Header
-	winui.DrawText("Appearance & Theme", winui.Rect{X: cx, Y: y, W: cw - 40, H: 32}, 18, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
-	closeR := winui.Rect{X: drawerX + drawerW - pad - 32, Y: y, W: 32, H: 32}
+	hdrTitle := "تنظیمات ظاهری"
+	winui.DrawText(hdrTitle, winui.Rect{X: cx + 40, Y: y, W: cw - 40, H: 32}, 18, 700, ColText, alignRightEdge(hdrTitle), winui.VAlignCenter, false, true)
+	closeR := winui.Rect{X: cx, Y: y, W: 32, H: 32}
 	a.drawIconCircle(closeR, winui.IconClose, 13, a.getHover("set:close"), ColText, ColSurface)
 	a.registerHit("set:close", closeR, true, func(_, _ float32) {
 		a.settingsOpen = false
 		winui.SetAnimTimer(true)
 	})
 	y += 38
-	winui.DrawText("Customize accent color and cinema glow.", winui.Rect{X: cx, Y: y, W: cw, H: 20}, 12.5, 400, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	subTitle := "انتخاب تم رنگی و شدت نورپردازی"
+	winui.DrawText(subTitle, winui.Rect{X: cx, Y: y, W: cw, H: 20}, 12.5, 400, ColTextMuted, alignRightEdge(subTitle), winui.VAlignCenter, false, true)
 	y += 32
 
 	winui.FillRect(winui.Rect{X: cx, Y: y, W: cw, H: 1}, ColBorder)
 	y += 22
 
 	// 1. Accent Color Swatches (2 columns x 4 rows)
-	winui.DrawText("ACCENT COLOR", winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	accTitle := "تم رنگی"
+	winui.DrawText(accTitle, winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(accTitle), winui.VAlignCenter, false, true)
 	y += 28
 
 	gap := float32(10)
@@ -76,11 +79,15 @@ func (a *App) renderSettingsDrawer() {
 		if selected {
 			a.drawScaledGlow(sx+swW*0.5, sy+swH*0.5, swW*0.65, swH*0.85, preset.Glow, 0.22)
 		}
-		bg := lerpColor(winui.RGBA(26, 26, 30, 0.94), winui.RGBA(38, 38, 44, 0.98), hov)
-		if selected {
-			bg = lerpColor(bg, preset.Accent.WithAlpha(0.18), 0.7)
+		if selected && preset.UseGradient {
+			winui.FillAngleGradRect(sr, 12, preset.GradAngle, preset.GradStopEnd, preset.GradStart, preset.GradEnd)
+		} else {
+			bg := lerpColor(winui.RGBA(26, 26, 30, 0.94), winui.RGBA(38, 38, 44, 0.98), hov)
+			if selected {
+				bg = lerpColor(bg, preset.Accent.WithAlpha(0.18), 0.7)
+			}
+			winui.FillRoundedRect(sr, 12, bg)
 		}
-		winui.FillRoundedRect(sr, 12, bg)
 
 		border := lerpColor(ColBorder, preset.Accent.WithAlpha(0.65), hov)
 		if selected {
@@ -95,7 +102,13 @@ func (a *App) renderSettingsDrawer() {
 		// Color circle + vector check icon
 		dotX := sx + 22
 		dotY := sy + swH*0.5
-		winui.FillCircle(dotX, dotY, 11, preset.Accent)
+		if preset.UseGradient {
+			dotR := winui.Rect{X: dotX - 11, Y: dotY - 11, W: 22, H: 22}
+			winui.FillAngleGradRect(dotR, 11, preset.GradAngle, preset.GradStopEnd, preset.GradStart, preset.GradEnd)
+			winui.StrokeRoundedRect(dotR, 11, 1.0, ColBorderHi)
+		} else {
+			winui.FillCircle(dotX, dotY, 11, preset.Accent)
+		}
 		if selected {
 			winui.DrawIcon(winui.IconCheck, dotX, dotY, 12, 2.0, preset.OnAccent)
 		}
@@ -113,17 +126,18 @@ func (a *App) renderSettingsDrawer() {
 	y += float32((len(AccentPresets)+1)/2)*(swH+gap) + 20
 
 	// 2. Cinema Glow Intensity
-	winui.DrawText("CINEMA GLOW INTENSITY", winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	glTitle := "شدت نورپردازی"
+	winui.DrawText(glTitle, winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(glTitle), winui.VAlignCenter, false, true)
 	y += 28
 
 	glowLevels := []struct {
 		id    string
 		label string
 	}{
-		{"off", "Off"},
-		{"subtle", "Subtle"},
-		{"cinema", "Cinema"},
-		{"vivid", "Vivid"},
+		{"off", "خاموش"},
+		{"subtle", "ملایم"},
+		{"cinema", "سینمایی"},
+		{"vivid", "زیاد"},
 	}
 	segGap := float32(8)
 	segW := (cw - segGap*3) / 4.0
@@ -143,21 +157,24 @@ func (a *App) renderSettingsDrawer() {
 	y += segH + 28
 
 	// 3. Live Theme Preview Card
-	winui.DrawText("PREVIEW", winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	prevTitle := "پیش‌نمایش"
+	winui.DrawText(prevTitle, winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(prevTitle), winui.VAlignCenter, false, true)
 	y += 26
 
 	prevR := winui.Rect{X: cx, Y: y, W: cw, H: 118}
 	a.drawGradientCard(prevR, 14, 0.45, a.theme.Preset.Glow)
-	winui.DrawText(a.theme.Preset.Name+" Theme", winui.Rect{X: cx + 18, Y: y + 14, W: cw - 36, H: 24}, 15, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
-	winui.DrawText("Saved automatically to %LOCALAPPDATA%", winui.Rect{X: cx + 18, Y: y + 38, W: cw - 36, H: 20}, 11.5, 400, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	prevName := "تم " + a.theme.Preset.Name
+	winui.DrawText(prevName, winui.Rect{X: cx + 18, Y: y + 14, W: cw - 36, H: 24}, 15, 700, ColText, alignRightEdge(prevName), winui.VAlignCenter, false, true)
+	prevNote := "تنظیمات به صورت خودکار ذخیره می‌شوند"
+	winui.DrawText(prevNote, winui.Rect{X: cx + 18, Y: y + 38, W: cw - 36, H: 20}, 11.5, 400, ColTextMuted, alignRightEdge(prevNote), winui.VAlignCenter, false, true)
 
-	sampleBtn := winui.Rect{X: cx + 18, Y: y + 68, W: 136, H: 36}
-	a.drawPillButton(sampleBtn, "Watch Now", winui.IconPlay, 12.5, 0.35, true, a.theme.Preset.Accent)
-	drawBadge(cx+164, y+73, "4K HDR", a.theme.Preset.Accent.WithAlpha(0.20), a.theme.Preset.Accent, 11)
+	sampleBtn := winui.Rect{X: cx + cw - 18 - 136, Y: y + 68, W: 136, H: 36}
+	a.drawPillButton(sampleBtn, "تماشا کنید", winui.IconPlay, 12.5, 0.35, true, a.theme.Preset.Accent)
+	drawBadge(cx+18, y+73, "4K HDR", a.theme.Preset.Accent.WithAlpha(0.20), ColText, 11)
 
 	// Reset button at bottom
 	resetR := winui.Rect{X: cx, Y: h - 58, W: cw, H: 38}
-	a.drawPillButton(resetR, "Reset to Default (Cinema Red)", -1, 12.5, a.getHover("set:reset"), false, a.theme.Preset.Accent)
+	a.drawPillButton(resetR, "بازگشت به حالت پیش‌فرض", -1, 12.5, a.getHover("set:reset"), false, a.theme.Preset.Accent)
 	a.registerHit("set:reset", resetR, true, func(_, _ float32) {
 		a.applySettings(settings.Default())
 	})
