@@ -149,3 +149,78 @@ func TestCollectQualityOptionsLegacyFolders(t *testing.T) {
 		t.Fatalf("unexpected resolutions: %d, %d", opts[0].Resolution, opts[1].Resolution)
 	}
 }
+
+func TestGroupItemsByQualityTierCommunityFolder(t *testing.T) {
+	// Realistic Community S01 directory with interleaved 480p and 720p x265 (and -Y2J_2 rename mid-season).
+	raw := []DownloadItem{
+		{Label: "Community.S01E01.480p.mkv", URL: "https://cdn/Community/S01/Community.S01E01.480p.mkv"},
+		{Label: "Community.S01E01.Pilot.720p.WEB-DL.x265.HEVC-Y2..>", URL: "https://cdn/Community/S01/Community.S01E01.Pilot.720p.WEB-DL.x265.HEVC-Y2J.mp4"},
+		{Label: "Community.S01E02.480p.mkv", URL: "https://cdn/Community/S01/Community.S01E02.480p.mkv"},
+		{Label: "Community.S01E02.Spanish.720p.WEB-DL.x265.HEVC-..>", URL: "https://cdn/Community/S01/Community.S01E02.Spanish.720p.WEB-DL.x265.HEVC-Y2J.mp4"},
+		{Label: "Community.S01E09.480p.mkv", URL: "https://cdn/Community/S01/Community.S01E09.480p.mkv"},
+		{Label: "Community.S01E09.Debate.720p.WEB-DL.x265.HEVC-Y..>", URL: "https://cdn/Community/S01/Community.S01E09.Debate.720p.WEB-DL.x265.HEVC-Y2J_2.mp4"},
+		{Label: "Community.S01E10.480p.mkv", URL: "https://cdn/Community/S01/Community.S01E10.480p.mkv"},
+		{Label: "Community.S01E10.Environmental.Science.720p.WEB..>", URL: "https://cdn/Community/S01/Community.S01E10.Environmental.Science.720p.WEB-DL.x265.HEVC-Y2J_2.mp4"},
+	}
+
+	tiers := GroupItemsByQualityTier(raw, "دانلود فصل 1", "")
+	if len(tiers) != 2 {
+		t.Fatalf("expected 2 quality tiers (720p x265 & 480p), got %d: %+v", len(tiers), tiers)
+	}
+	if tiers[0].ShortLabel != "720p x265" || len(tiers[0].Items) != 4 {
+		t.Fatalf("unexpected tier 0: %+v", tiers[0])
+	}
+	if tiers[1].ShortLabel != "480p" || len(tiers[1].Items) != 4 {
+		t.Fatalf("unexpected tier 1: %+v", tiers[1])
+	}
+	if tiers[0].Items[0].Label != "قسمت 01" || tiers[0].Items[1].Label != "قسمت 02" || tiers[0].Items[2].Label != "قسمت 09" {
+		t.Fatalf("unexpected cleaned episode labels: %+v", tiers[0].Items)
+	}
+
+	detail := &MediaDetail{
+		Title:    "Community",
+		IsSeries: true,
+		Seasons: []SeasonBlock{
+			{
+				Title: "فصل اول تا ششم",
+				FolderLinks: []DownloadItem{
+					{Label: "دانلود فصل 1", URL: "https://cdn/Community/S01/", IsFolder: true},
+				},
+			},
+		},
+	}
+	folders := map[string][]DownloadItem{
+		"https://cdn/Community/S01/": raw,
+	}
+
+	// Start E01 in 480p and verify Next Episode goes to E02 in 480p, NOT E01 in 720p.
+	cur := tiers[1].Items[0]
+	opts, active := CollectQualityOptions(detail, folders, cur)
+	if len(opts) != 2 {
+		t.Fatalf("expected 2 quality options for E01, got %d: %+v", len(opts), opts)
+	}
+	if opts[active].Item.URL != cur.URL {
+		t.Fatalf("expected active URL %s, got %s", cur.URL, opts[active].Item.URL)
+	}
+	pl := opts[active].Playlist
+	pIdx := opts[active].PlaylistIdx
+	if len(pl) != 4 || pIdx != 0 || pl[pIdx+1].URL != tiers[1].Items[1].URL {
+		t.Fatalf("expected Next Episode to stay in 480p tier (E02), got idx=%d len=%d next=%+v", pIdx, len(pl), pl[pIdx+1])
+	}
+}
+
+func TestGroupItemsByQualityTierCollisionSplit(t *testing.T) {
+	raw := []DownloadItem{
+		{Label: "Show.S01E01.720p.PSA.mkv", URL: "https://cdn/S01E01-PSA.mkv"},
+		{Label: "Show.S01E01.720p.RMTeam.mkv", URL: "https://cdn/S01E01-RMTeam.mkv"},
+		{Label: "Show.S01E02.720p.PSA.mkv", URL: "https://cdn/S01E02-PSA.mkv"},
+	}
+
+	tiers := GroupItemsByQualityTier(raw, "", "")
+	if len(tiers) != 2 {
+		t.Fatalf("expected colliding E01 720p files to split into 2 tiers, got %d: %+v", len(tiers), tiers)
+	}
+	if len(tiers[0].Items) != 2 || len(tiers[1].Items) != 1 {
+		t.Fatalf("unexpected tier item counts: %d, %d", len(tiers[0].Items), len(tiers[1].Items))
+	}
+}

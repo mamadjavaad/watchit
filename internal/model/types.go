@@ -63,6 +63,19 @@ type DownloadItem struct {
 	AudioKind string
 }
 
+// QualityTier represents one selectable quality/codec/encoder variant containing
+// at most one ordered item per episode.
+type QualityTier struct {
+	Key        string
+	Label      string
+	ShortLabel string
+	Quality    string
+	Encoder    string
+	AudioKind  string
+	Resolution int
+	Items      []DownloadItem
+}
+
 // DownloadGroup represents a quality/audio group inside #downloads.
 type DownloadGroup struct {
 	Title string

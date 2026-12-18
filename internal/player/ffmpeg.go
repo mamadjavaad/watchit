@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package player
 
@@ -10,9 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"watchit/internal/scraper"
 )
 
@@ -35,36 +35,55 @@ type MediaInfo struct {
 	SubTracks   []Track
 }
 
-// FindFFmpeg locates ffmpeg.exe and ffprobe.exe on the system.
+// FindFFmpeg locates ffmpeg and ffprobe binaries on Windows or macOS.
 func FindFFmpeg() (ffmpegPath, ffprobePath string, err error) {
+	ffName := "ffmpeg"
+	fpName := "ffprobe"
+	if runtime.GOOS == "windows" {
+		ffName = "ffmpeg.exe"
+		fpName = "ffprobe.exe"
+	}
+
 	var searchDirs []string
 	if exe, exeErr := os.Executable(); exeErr == nil {
-		searchDirs = append(searchDirs, filepath.Dir(exe))
+		exeDir := filepath.Dir(exe)
+		searchDirs = append(searchDirs, exeDir)
+		if runtime.GOOS != "windows" {
+			searchDirs = append(searchDirs, filepath.Join(exeDir, "..", "Resources"))
+		}
 	}
 	if wd, wdErr := os.Getwd(); wdErr == nil {
 		searchDirs = append(searchDirs, wd, filepath.Join(wd, "bin"))
 	}
-	searchDirs = append(searchDirs,
-		`D:\MC INSTALL\ffmpeg-9.0-essentials_build\bin`,
-		`C:\ffmpeg\bin`,
-		`C:\Program Files\ffmpeg\bin`,
-	)
+	if runtime.GOOS == "windows" {
+		searchDirs = append(searchDirs,
+			`D:\MC INSTALL\ffmpeg-9.0-essentials_build\bin`,
+			`C:\ffmpeg\bin`,
+			`C:\Program Files\ffmpeg\bin`,
+		)
+	} else {
+		searchDirs = append(searchDirs,
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+			"/opt/local/bin",
+		)
+	}
 
 	for _, dir := range searchDirs {
-		ff := filepath.Join(dir, "ffmpeg.exe")
-		fp := filepath.Join(dir, "ffprobe.exe")
+		ff := filepath.Join(dir, ffName)
+		fp := filepath.Join(dir, fpName)
 		if fileExists(ff) && fileExists(fp) {
 			return ff, fp, nil
 		}
 	}
 
-	if ff, ffErr := exec.LookPath("ffmpeg.exe"); ffErr == nil {
-		if fp, fpErr := exec.LookPath("ffprobe.exe"); fpErr == nil {
+	if ff, ffErr := exec.LookPath(ffName); ffErr == nil {
+		if fp, fpErr := exec.LookPath(fpName); fpErr == nil {
 			return ff, fp, nil
 		}
 	}
 
-	return "", "", fmt.Errorf("ffmpeg.exe and ffprobe.exe were not found in PATH or standard folders")
+	return "", "", fmt.Errorf("%s and %s were not found in PATH or standard folders", ffName, fpName)
 }
 
 func fileExists(p string) bool {
@@ -102,7 +121,7 @@ func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error
 	args = append(args, mediaURL)
 
 	cmd := exec.CommandContext(ctx, ffprobePath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideCmdWindow(cmd)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

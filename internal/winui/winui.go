@@ -1,10 +1,12 @@
-//go:build windows
+//go:build windows || darwin
 
 package winui
 
 /*
-#cgo CXXFLAGS: -std=c++17 -O2 -DUNICODE -D_UNICODE
-#cgo LDFLAGS: -ld2d1 -ldwrite -ldwmapi -lwindowscodecs -lole32 -lwinmm -lgdi32 -luser32 -luuid
+#cgo windows CXXFLAGS: -std=c++17 -O2 -DUNICODE -D_UNICODE
+#cgo windows LDFLAGS: -ld2d1 -ldwrite -ldwmapi -lwindowscodecs -lole32 -lwinmm -lgdi32 -luser32 -luuid
+#cgo darwin CXXFLAGS: -std=c++17 -O2 -fobjc-arc
+#cgo darwin LDFLAGS: -framework Cocoa -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation
 #include <stdlib.h>
 #include "renderer.h"
 */
@@ -361,6 +363,14 @@ func DrawImage(id uint64, r Rect, radius float32, coverMode bool, opacity float3
 		cm = 1
 	}
 	C.wi_draw_image(C.uint64_t(id), C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H), C.float(radius), C.int(cm), C.float(opacity))
+}
+
+func DrawImageAligned(id uint64, r Rect, radius float32, coverMode bool, alignY, opacity float32) {
+	cm := 0
+	if coverMode {
+		cm = 1
+	}
+	C.wi_draw_image_aligned(C.uint64_t(id), C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H), C.float(radius), C.int(cm), C.float(alignY), C.float(opacity))
 }
 
 func EvictImages(maxCount int) {

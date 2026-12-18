@@ -72,6 +72,7 @@ float wi_measure_text_width(const char* text_utf8, float fontSize, int weight);
 int  wi_has_image(uint64_t id);
 int  wi_upload_image(uint64_t id, const void* bytes, int len);
 void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius, int coverMode, float opacity);
+void wi_draw_image_aligned(uint64_t id, float x, float y, float w, float h, float radius, int coverMode, float alignY, float opacity);
 void wi_evict_images(int maxCount);
 
 // Live video BGRA frame texture

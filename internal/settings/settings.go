@@ -28,7 +28,11 @@ func Default() Settings {
 func settingsFilePath() string {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
-		base = os.TempDir()
+		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+			base = cfg
+		} else {
+			base = os.TempDir()
+		}
 	}
 	return filepath.Join(base, "WatchIt", "settings.json")
 }

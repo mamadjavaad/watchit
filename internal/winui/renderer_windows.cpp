@@ -320,6 +320,15 @@ static void PaintWindow() {
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO* mmi = (MINMAXINFO*)lParam;
+        if (mmi) {
+            mmi->ptMinTrackSize.x = 460;
+            mmi->ptMinTrackSize.y = 440;
+        }
+        return 0;
+    }
+
     case WM_ERASEBKGND:
         return 1;
 
@@ -482,6 +491,7 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
 
     g_curArrow = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
     g_curHand  = LoadCursorW(NULL, MAKEINTRESOURCEW(32649));
+    if (!g_curHand) g_curHand = g_curArrow;
 
     HINSTANCE hInst = GetModuleHandleW(NULL);
     HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
@@ -593,7 +603,18 @@ int wi_is_fullscreen(void) {
 }
 
 void wi_set_cursor_hand(int hand) {
-    g_handCursor = hand != 0;
+    bool want = hand != 0;
+    if (want == g_handCursor) return;
+    g_handCursor = want;
+    if (g_hwnd) {
+        POINT pt;
+        if (GetCursorPos(&pt) && WindowFromPoint(pt) == g_hwnd) {
+            LRESULT ht = SendMessageW(g_hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
+            if (ht == HTCLIENT) {
+                SetCursor(g_handCursor ? g_curHand : g_curArrow);
+            }
+        }
+    }
 }
 
 float wi_get_dpi_scale(void) {
@@ -1403,7 +1424,7 @@ int wi_upload_image(uint64_t id, const void* bytes, int len) {
     return 1;
 }
 
-void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius, int coverMode, float opacity) {
+void wi_draw_image_aligned(uint64_t id, float x, float y, float w, float h, float radius, int coverMode, float alignY, float opacity) {
     if (!g_rt || opacity <= 0.001f) return;
     auto it = g_images.find(id);
     if (it == g_images.end() || !it->second.bmp) return;
@@ -1413,6 +1434,9 @@ void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius
     float bw = (float)it->second.w;
     float bh = (float)it->second.h;
     if (bw <= 0 || bh <= 0 || w <= 0 || h <= 0) return;
+
+    if (alignY < 0.0f) alignY = 0.0f;
+    if (alignY > 1.0f) alignY = 1.0f;
 
     D2D1_RECT_F src = D2D1::RectF(0, 0, bw, bh);
     D2D1_RECT_F dst = D2D1::RectF(x, y, x + w, y + h);
@@ -1426,7 +1450,7 @@ void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius
             src = D2D1::RectF(dx, 0, dx + cropW, bh);
         } else {
             float cropH = bw / targetAspect;
-            float dy = (bh - cropH) * 0.5f;
+            float dy = (bh - cropH) * alignY;
             src = D2D1::RectF(0, dy, bw, dy + cropH);
         }
     }
@@ -1438,6 +1462,10 @@ void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius
     } else {
         g_rt->DrawBitmap(bmp, dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, src);
     }
+}
+
+void wi_draw_image(uint64_t id, float x, float y, float w, float h, float radius, int coverMode, float opacity) {
+    wi_draw_image_aligned(id, x, y, w, h, radius, coverMode, 0.5f, opacity);
 }
 
 void wi_evict_images(int maxCount) {

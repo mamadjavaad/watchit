@@ -1,14 +1,16 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
 	"time"
 	"watchit/internal/cache"
+	"watchit/internal/history"
 	"watchit/internal/model"
 	"watchit/internal/player"
 	"watchit/internal/scraper"
@@ -43,6 +45,16 @@ type rowRegion struct {
 	id        string
 	rect      winui.Rect
 	maxScroll float32
+}
+
+type pendingQuickPlay struct {
+	gen         uint64
+	detail      *model.MediaDetail
+	folderURL   string
+	folderItems []model.DownloadItem
+	items       []model.DownloadItem
+	idx         int
+	errMsg      string
 }
 
 // App coordinates scraping, image caching, Fluent Direct2D UI rendering, and video playback.
@@ -92,7 +104,12 @@ type App struct {
 	searchTimer   *time.Timer
 
 	// Async UI data guard
-	dataMu sync.Mutex
+	dataMu                   sync.Mutex
+	pendingResumeDetail      *model.MediaDetail
+	pendingResumeStreamURL   string
+	pendingResumeFolderURL   string
+	pendingResumeFolderItems []model.DownloadItem
+	pendingQP                *pendingQuickPlay
 
 	// Home view
 	home        *model.HomePage
@@ -104,21 +121,27 @@ type App struct {
 	// Detail view
 	detail        *model.MediaDetail
 	detailURL     string
-	detailLoading bool
-	detailErr     string
-	detailGen     uint64
-	folderItems   map[string][]model.DownloadItem
-	folderLoading map[string]bool
-	folderErr     map[string]string
+	detailLoading  bool
+	detailErr      string
+	detailGen      uint64
+	folderItems    map[string][]model.DownloadItem
+	folderLoading  map[string]bool
+	folderErr      map[string]string
+	folderExpanded map[string]bool
+	selectedTier   map[string]int
 
 	// Player UI state
-	playlist        []model.DownloadItem
-	playlistIdx     int
-	playPrefixTitle string
-	qualityOptions  []model.QualityOption
-	qualityIdx      int
-	qualityMenuOpen bool
-	lastVideoSeq    uint64
+	playlist         []model.DownloadItem
+	playlistIdx      int
+	playPrefixTitle  string
+	qualityOptions   []model.QualityOption
+	qualityIdx       int
+	qualityMenuOpen  bool
+	quickPlayGen     uint64
+	quickPlayLoading bool
+	quickPlayErr     string
+	quickPlayURL     string
+	lastVideoSeq     uint64
 	videoScratch    []byte
 	seekBarRect     winui.Rect
 	volBarRect      winui.Rect
@@ -126,6 +149,11 @@ type App struct {
 	draggingVol     bool
 	trackMenuOpen   bool
 	osdVisibleUntil time.Time
+
+	// Continue Watching persistence
+	watchHistory    []history.Entry
+	activeWatch     *history.Entry
+	lastHistorySave time.Time
 
 	// Toast
 	toastMsg   string
@@ -142,9 +170,12 @@ func NewApp() *App {
 		rowScrollX:    make(map[string]float32),
 		rowTargetX:    make(map[string]float32),
 		hoverAnim:     make(map[string]float32),
-		folderItems:   make(map[string][]model.DownloadItem),
-		folderLoading: make(map[string]bool),
-		folderErr:     make(map[string]string),
+		folderItems:    make(map[string][]model.DownloadItem),
+		folderLoading:  make(map[string]bool),
+		folderErr:      make(map[string]string),
+		folderExpanded: make(map[string]bool),
+		selectedTier:   make(map[string]int),
+		watchHistory:   history.Load(),
 		lastFrameTime: time.Now(),
 		heroAutoAt:    time.Now().Add(7 * time.Second),
 		width:         1340,
@@ -186,6 +217,10 @@ func (a *App) applySettings(s settings.Settings) {
 func (a *App) OnClose() {
 	if a.searchTimer != nil {
 		a.searchTimer.Stop()
+	}
+	if a.view == ViewPlayer && a.activeWatch != nil {
+		a.syncActiveWatchProgress(false)
+		a.saveWatchHistorySync()
 	}
 	a.player.Stop()
 	a.imgCache.Close()
@@ -333,6 +368,8 @@ func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 	a.folderItems = make(map[string][]model.DownloadItem)
 	a.folderLoading = make(map[string]bool)
 	a.folderErr = make(map[string]string)
+	a.folderExpanded = make(map[string]bool)
+	a.selectedTier = make(map[string]int)
 	a.dataMu.Unlock()
 
 	winui.SetAnimTimer(true)
@@ -357,6 +394,25 @@ func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 	}()
 }
 
+func (a *App) toggleFolder(dirURL string) {
+	a.dataMu.Lock()
+	loaded := len(a.folderItems[dirURL]) > 0
+	loading := a.folderLoading[dirURL]
+	if loaded {
+		a.folderExpanded[dirURL] = !a.folderExpanded[dirURL]
+		a.dataMu.Unlock()
+		winui.RequestRedraw()
+		return
+	}
+	if !loading {
+		a.folderExpanded[dirURL] = true
+	}
+	a.dataMu.Unlock()
+	if !loading {
+		a.expandFolder(dirURL)
+	}
+}
+
 func (a *App) expandFolder(dirURL string) {
 	a.dataMu.Lock()
 	if a.folderLoading[dirURL] {
@@ -364,13 +420,14 @@ func (a *App) expandFolder(dirURL string) {
 		return
 	}
 	a.folderLoading[dirURL] = true
+	a.folderExpanded[dirURL] = true
 	a.folderErr[dirURL] = ""
 	a.dataMu.Unlock()
 	winui.SetAnimTimer(true)
 	winui.RequestRedraw()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 		defer cancel()
 		items, err := a.scraper.FetchDirectoryEpisodes(ctx, dirURL)
 		a.dataMu.Lock()
@@ -378,9 +435,10 @@ func (a *App) expandFolder(dirURL string) {
 		if err != nil {
 			a.folderErr[dirURL] = err.Error()
 		} else if len(items) == 0 {
-			a.folderErr[dirURL] = "No playable video files found in folder."
+			a.folderErr[dirURL] = "فایل قابل پخشی در این پوشه یافت نشد."
 		} else {
 			a.folderItems[dirURL] = items
+			a.folderExpanded[dirURL] = true
 		}
 		a.dataMu.Unlock()
 		winui.PostWake()
@@ -398,9 +456,318 @@ func formatPlayTitle(prefixTitle string, item model.DownloadItem) string {
 	return fullTitle
 }
 
+func (a *App) saveWatchHistoryAsync() {
+	cp := append([]history.Entry(nil), a.watchHistory...)
+	go func() {
+		_ = history.Save(cp)
+	}()
+}
+
+func (a *App) saveWatchHistorySync() {
+	cp := append([]history.Entry(nil), a.watchHistory...)
+	_ = history.Save(cp)
+}
+
+func findSeasonTitleForURL(det *model.MediaDetail, folders map[string][]model.DownloadItem, targetURL string) string {
+	if det == nil || targetURL == "" {
+		return ""
+	}
+	for _, sb := range det.Seasons {
+		for _, grp := range sb.Groups {
+			for _, it := range grp.Items {
+				if it.URL == targetURL {
+					return sb.Title
+				}
+			}
+		}
+		for _, fl := range sb.FolderLinks {
+			if fl.URL == targetURL {
+				return sb.Title
+			}
+			for _, it := range folders[fl.URL] {
+				if it.URL == targetURL {
+					if strings.Contains(sb.Title, "تا") && strings.TrimSpace(fl.Label) != "" {
+						clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(fl.Label), "دانلود"))
+						if clean != "" {
+							return clean
+						}
+					}
+					return sb.Title
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (a *App) syncActiveWatchProgress(forceSave bool) {
+	if a.activeWatch == nil {
+		return
+	}
+	snap := a.player.Snapshot()
+	if snap.URL == "" || snap.URL != a.activeWatch.StreamURL {
+		return
+	}
+	// Never overwrite a resumed timestamp with 0 while FFmpeg is still buffering.
+	if snap.State != player.StatePlaying && snap.State != player.StatePaused && snap.State != player.StateEnded {
+		return
+	}
+	if snap.Duration > 0 {
+		a.activeWatch.Duration = snap.Duration
+	}
+	pos := snap.Position
+	if pos < 0 {
+		pos = 0
+	}
+	a.activeWatch.Position = pos
+	a.activeWatch.UpdatedAt = time.Now().Unix()
+	a.watchHistory = history.Upsert(a.watchHistory, *a.activeWatch)
+	if forceSave || time.Since(a.lastHistorySave) >= 4*time.Second {
+		a.lastHistorySave = time.Now()
+		a.saveWatchHistoryAsync()
+	}
+}
+
+func (a *App) resumeFromHistory(entry history.Entry) {
+	if entry.StreamURL == "" {
+		if entry.PageURL != "" {
+			a.openDetail(entry.PageURL)
+		}
+		return
+	}
+	item := model.DownloadItem{
+		Label:     entry.EpisodeLabel,
+		Quality:   entry.Quality,
+		URL:       entry.StreamURL,
+		AudioKind: entry.AudioKind,
+	}
+	if item.Label == "" {
+		item.Label = entry.Title
+	}
+	if a.view != ViewPlayer {
+		a.pushHistory()
+	}
+	a.view = ViewPlayer
+	a.settingsOpen = false
+	a.trackMenuOpen = false
+	a.qualityMenuOpen = false
+	a.playPrefixTitle = entry.Title
+
+	entryCopy := entry
+	entryCopy.UpdatedAt = time.Now().Unix()
+	a.activeWatch = &entryCopy
+	a.watchHistory = history.Upsert(a.watchHistory, entryCopy)
+	a.lastHistorySave = time.Now()
+	a.saveWatchHistoryAsync()
+
+	resumePos := entry.Position
+	if entry.Duration > 15 && resumePos >= entry.Duration-5 {
+		resumePos = 0
+	}
+
+	a.playlist = []model.DownloadItem{item}
+	a.playlistIdx = 0
+	a.qualityOptions = nil
+	a.qualityIdx = 0
+	a.lastVideoSeq = 0
+	a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+
+	a.player.OpenAt(entry.StreamURL, formatPlayTitle(entry.Title, item), resumePos)
+
+	if entry.PageURL != "" {
+		pageURL := entry.PageURL
+		streamURL := entry.StreamURL
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			d, err := a.scraper.FetchDetail(ctx, pageURL)
+			if err != nil || d == nil {
+				return
+			}
+			var folderURL string
+			var folderEps []model.DownloadItem
+			foundDirect := false
+			for _, g := range d.MovieGroups {
+				for _, it := range g.Items {
+					if it.URL == streamURL {
+						foundDirect = true
+						break
+					}
+				}
+			}
+			if !foundDirect {
+				for _, sb := range d.Seasons {
+					for _, g := range sb.Groups {
+						for _, it := range g.Items {
+							if it.URL == streamURL {
+								foundDirect = true
+								break
+							}
+						}
+					}
+					if foundDirect {
+						break
+					}
+					for _, fl := range sb.FolderLinks {
+						if fl.URL == streamURL {
+							foundDirect = true
+							break
+						}
+					}
+				}
+			}
+			if !foundDirect {
+				streamNoQ := strings.Split(streamURL, "?")[0]
+				for _, sb := range d.Seasons {
+					for _, fl := range sb.FolderLinks {
+						flNoQ := strings.Split(fl.URL, "?")[0]
+						if fl.IsFolder && strings.HasPrefix(streamNoQ, flNoQ) {
+							if eps, fErr := a.scraper.FetchDirectoryEpisodes(ctx, fl.URL); fErr == nil && len(eps) > 0 {
+								folderURL = fl.URL
+								folderEps = eps
+							}
+							break
+						}
+					}
+					if folderURL != "" {
+						break
+					}
+				}
+			}
+			a.dataMu.Lock()
+			a.pendingResumeDetail = d
+			a.pendingResumeStreamURL = streamURL
+			a.pendingResumeFolderURL = folderURL
+			a.pendingResumeFolderItems = folderEps
+			a.dataMu.Unlock()
+			winui.PostWake()
+		}()
+	}
+
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+}
+
+func (a *App) removeFromHistory(key string) {
+	a.watchHistory = history.Remove(a.watchHistory, key)
+	if a.activeWatch != nil && a.activeWatch.Key == key {
+		a.activeWatch = nil
+	}
+	if len(a.watchHistory) == 0 {
+		delete(a.rowScrollX, "home:continue")
+		delete(a.rowTargetX, "home:continue")
+	}
+	a.saveWatchHistoryAsync()
+	a.showToast("از لیست ادامه تماشا حذف شد")
+	winui.RequestRedraw()
+}
+
+func (a *App) quickPlayFromURL(pageURL, fallbackTitle string) {
+	if pageURL == "" {
+		return
+	}
+	if a.view != ViewPlayer {
+		a.pushHistory()
+	}
+	a.view = ViewPlayer
+	a.settingsOpen = false
+	a.trackMenuOpen = false
+	a.qualityMenuOpen = false
+	a.player.Stop()
+	a.activeWatch = nil
+	a.playlist = nil
+	a.playlistIdx = 0
+	a.qualityOptions = nil
+	a.qualityIdx = 0
+	a.lastVideoSeq = 0
+	a.playPrefixTitle = fallbackTitle
+
+	a.quickPlayGen++
+	gen := a.quickPlayGen
+	a.quickPlayURL = pageURL
+	a.quickPlayLoading = true
+	a.quickPlayErr = ""
+	a.osdVisibleUntil = time.Now().Add(4000 * time.Millisecond)
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+		defer cancel()
+
+		res := &pendingQuickPlay{gen: gen}
+		d, err := a.scraper.FetchDetail(ctx, pageURL)
+		if err != nil || d == nil {
+			if err != nil {
+				res.errMsg = err.Error()
+			} else {
+				res.errMsg = "خطا در دریافت اطلاعات صفحه"
+			}
+			a.dataMu.Lock()
+			a.pendingQP = res
+			a.dataMu.Unlock()
+			winui.PostWake()
+			return
+		}
+
+		res.detail = d
+		u, list, idx := findFirstPlayable(d)
+		if u == "" {
+			var fErrLast error
+			for _, sb := range d.Seasons {
+				for _, fl := range sb.FolderLinks {
+					if !fl.IsFolder || fl.URL == "" {
+						continue
+					}
+					eps, fErr := a.scraper.FetchDirectoryEpisodes(ctx, fl.URL)
+					if fErr != nil {
+						fErrLast = fErr
+						continue
+					}
+					if len(eps) > 0 {
+						tiers := model.GroupItemsByQualityTier(eps, fl.Label, fl.AudioKind)
+						if len(tiers) > 0 && len(tiers[0].Items) > 0 {
+							res.folderURL = fl.URL
+							res.folderItems = eps
+							res.items = tiers[0].Items
+							res.idx = 0
+							u = tiers[0].Items[0].URL
+							break
+						}
+					}
+				}
+				if u != "" {
+					break
+				}
+			}
+			if u == "" {
+				if fErrLast != nil {
+					res.errMsg = fErrLast.Error()
+				} else {
+					res.errMsg = "لینک قابل پخشی برای این عنوان یافت نشد."
+				}
+			}
+		} else {
+			res.items = list
+			res.idx = idx
+		}
+
+		a.dataMu.Lock()
+		a.pendingQP = res
+		a.dataMu.Unlock()
+		winui.PostWake()
+	}()
+
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+}
+
 func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle string) {
 	if idx < 0 || idx >= len(items) {
 		return
+	}
+	a.quickPlayLoading = false
+	a.quickPlayErr = ""
+	if a.view == ViewPlayer && a.activeWatch != nil {
+		a.syncActiveWatchProgress(false)
 	}
 	item := items[idx]
 	if a.view != ViewPlayer {
@@ -436,6 +803,84 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 		a.playlist = items
 		a.playlistIdx = idx
 	}
+
+	pageURL := ""
+	title := a.playPrefixTitle
+	imageURL := ""
+	posterURL := ""
+	isSeries := false
+	seasonTitle := ""
+	if det != nil {
+		pageURL = det.URL
+		if det.Title != "" {
+			title = det.Title
+		}
+		imageURL = det.BannerURL
+		if imageURL == "" {
+			imageURL = det.PosterURL
+		}
+		posterURL = det.PosterURL
+		isSeries = det.IsSeries
+		seasonTitle = findSeasonTitleForURL(det, foldersCopy, item.URL)
+	}
+	if a.activeWatch != nil && (pageURL == "" || a.activeWatch.PageURL == pageURL) {
+		if pageURL == "" {
+			pageURL = a.activeWatch.PageURL
+		}
+		if title == "" {
+			title = a.activeWatch.Title
+		}
+		if imageURL == "" {
+			imageURL = a.activeWatch.ImageURL
+		}
+		if posterURL == "" {
+			posterURL = a.activeWatch.PosterURL
+		}
+		if !isSeries {
+			isSeries = a.activeWatch.IsSeries
+		}
+		if seasonTitle == "" {
+			seasonTitle = a.activeWatch.SeasonTitle
+		}
+	}
+	if title == "" {
+		title = item.Label
+	}
+	key := pageURL
+	if key == "" {
+		key = item.URL
+	}
+	epLabel := ""
+	if isSeries || (!strings.EqualFold(strings.TrimSpace(item.Label), strings.TrimSpace(title)) && item.Label != "") {
+		epLabel = item.Label
+	}
+	qual := item.Quality
+	if qual == "" {
+		if res := model.ParseResolution(item.Label, item.URL); res > 0 {
+			qual = fmt.Sprintf("%dp", res)
+		}
+	}
+	entry := history.Entry{
+		Key:          key,
+		PageURL:      pageURL,
+		Title:        title,
+		ImageURL:     imageURL,
+		PosterURL:    posterURL,
+		IsSeries:     isSeries,
+		SeasonTitle:  seasonTitle,
+		EpisodeLabel: epLabel,
+		Quality:      qual,
+		AudioKind:    item.AudioKind,
+		StreamURL:    item.URL,
+		Position:     0,
+		Duration:     0,
+		UpdatedAt:    time.Now().Unix(),
+	}
+	a.activeWatch = &entry
+	a.watchHistory = history.Upsert(a.watchHistory, entry)
+	a.lastHistorySave = time.Now()
+	a.saveWatchHistoryAsync()
+
 	a.lastVideoSeq = 0
 	a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
 
@@ -453,7 +898,8 @@ func (a *App) switchQuality(optIdx int) {
 		return
 	}
 	opt := a.qualityOptions[optIdx]
-	curPos := a.player.Snapshot().Position
+	snap := a.player.Snapshot()
+	curPos := snap.Position
 	a.qualityIdx = optIdx
 	a.qualityMenuOpen = false
 	a.lastVideoSeq = 0
@@ -462,6 +908,28 @@ func (a *App) switchQuality(optIdx int) {
 	if len(opt.Playlist) > 0 {
 		a.playlist = opt.Playlist
 		a.playlistIdx = opt.PlaylistIdx
+	}
+
+	if a.activeWatch != nil {
+		a.activeWatch.StreamURL = opt.Item.URL
+		if opt.Item.Quality != "" {
+			a.activeWatch.Quality = opt.Item.Quality
+		} else if opt.ShortLabel != "" {
+			a.activeWatch.Quality = opt.ShortLabel
+		}
+		if opt.Item.AudioKind != "" {
+			a.activeWatch.AudioKind = opt.Item.AudioKind
+		}
+		if snap.Duration > 0 {
+			a.activeWatch.Duration = snap.Duration
+		}
+		if curPos >= 0 {
+			a.activeWatch.Position = curPos
+		}
+		a.activeWatch.UpdatedAt = time.Now().Unix()
+		a.watchHistory = history.Upsert(a.watchHistory, *a.activeWatch)
+		a.lastHistorySave = time.Now()
+		a.saveWatchHistoryAsync()
 	}
 
 	a.player.OpenAt(opt.Item.URL, formatPlayTitle(a.playPrefixTitle, opt.Item), curPos)
@@ -484,6 +952,12 @@ func (a *App) pushHistory() {
 
 func (a *App) goBack() {
 	if a.view == ViewPlayer {
+		a.syncActiveWatchProgress(true)
+		a.activeWatch = nil
+		a.quickPlayGen++
+		a.quickPlayLoading = false
+		a.quickPlayErr = ""
+		a.quickPlayURL = ""
 		a.trackMenuOpen = false
 		a.qualityMenuOpen = false
 		if winui.IsFullscreen() {
@@ -606,8 +1080,103 @@ func (a *App) stepAnimations(dt float32) bool {
 	}
 
 	if a.view == ViewPlayer {
+		a.syncActiveWatchProgress(false)
+
+		a.dataMu.Lock()
+		qp := a.pendingQP
+		if qp != nil && qp.gen == a.quickPlayGen {
+			a.pendingQP = nil
+		} else {
+			qp = nil
+		}
+		pendingDet := a.pendingResumeDetail
+		pendingStream := a.pendingResumeStreamURL
+		pendingFolderURL := a.pendingResumeFolderURL
+		pendingFolderEps := a.pendingResumeFolderItems
+		a.pendingResumeDetail = nil
+		a.pendingResumeStreamURL = ""
+		a.pendingResumeFolderURL = ""
+		a.pendingResumeFolderItems = nil
+		if pendingFolderURL != "" && len(pendingFolderEps) > 0 {
+			a.folderItems[pendingFolderURL] = pendingFolderEps
+		}
+		var foldersSnap map[string][]model.DownloadItem
+		if len(a.folderItems) > 0 {
+			foldersSnap = make(map[string][]model.DownloadItem, len(a.folderItems))
+			for fk, fv := range a.folderItems {
+				foldersSnap[fk] = fv
+			}
+		}
+		a.dataMu.Unlock()
+
+		if qp != nil {
+			a.quickPlayLoading = false
+			if qp.errMsg != "" || len(qp.items) == 0 {
+				if qp.errMsg != "" {
+					a.quickPlayErr = qp.errMsg
+				} else {
+					a.quickPlayErr = "لینک قابل پخشی یافت نشد."
+				}
+			} else {
+				a.dataMu.Lock()
+				a.detail = qp.detail
+				a.detailURL = qp.detail.URL
+				a.folderItems = make(map[string][]model.DownloadItem)
+				a.folderLoading = make(map[string]bool)
+				a.folderErr = make(map[string]string)
+				a.folderExpanded = make(map[string]bool)
+				a.selectedTier = make(map[string]int)
+				if qp.folderURL != "" && len(qp.folderItems) > 0 {
+					a.folderItems[qp.folderURL] = qp.folderItems
+					a.folderExpanded[qp.folderURL] = true
+				}
+				a.dataMu.Unlock()
+				a.startPlayback(qp.items, qp.idx, qp.detail.Title)
+			}
+		}
+
+		if pendingDet != nil && a.activeWatch != nil && a.activeWatch.StreamURL == pendingStream {
+			a.detail = pendingDet
+			a.detailURL = pendingDet.URL
+			curItem := model.DownloadItem{
+				Label:     a.activeWatch.EpisodeLabel,
+				Quality:   a.activeWatch.Quality,
+				URL:       a.activeWatch.StreamURL,
+				AudioKind: a.activeWatch.AudioKind,
+			}
+			if curItem.Label == "" {
+				curItem.Label = a.activeWatch.Title
+			}
+			opts, activeIdx := model.CollectQualityOptions(pendingDet, foldersSnap, curItem)
+			a.qualityOptions = opts
+			a.qualityIdx = activeIdx
+			if activeIdx >= 0 && activeIdx < len(opts) && len(opts[activeIdx].Playlist) > 0 {
+				a.playlist = opts[activeIdx].Playlist
+				a.playlistIdx = opts[activeIdx].PlaylistIdx
+			}
+			changed := false
+			if a.activeWatch.ImageURL == "" && pendingDet.BannerURL != "" {
+				a.activeWatch.ImageURL = pendingDet.BannerURL
+				changed = true
+			}
+			if a.activeWatch.PosterURL == "" && pendingDet.PosterURL != "" {
+				a.activeWatch.PosterURL = pendingDet.PosterURL
+				changed = true
+			}
+			if a.activeWatch.SeasonTitle == "" {
+				if st := findSeasonTitleForURL(pendingDet, foldersSnap, a.activeWatch.StreamURL); st != "" {
+					a.activeWatch.SeasonTitle = st
+					changed = true
+				}
+			}
+			if changed {
+				a.watchHistory = history.Upsert(a.watchHistory, *a.activeWatch)
+				a.saveWatchHistoryAsync()
+			}
+		}
+
 		snap := a.player.Snapshot()
-		if snap.State == player.StateLoading || snap.State == player.StatePlaying {
+		if a.quickPlayLoading || snap.State == player.StateLoading || snap.State == player.StatePlaying {
 			a.spinAngle += dt * 5.4
 			active = true
 		}
@@ -717,6 +1286,9 @@ func (a *App) updateHoverAt(x, y float32) {
 			break
 		}
 	}
+	if a.view == ViewPlayer && (a.draggingSeek || a.draggingVol) {
+		hand = true
+	}
 	if newHover != a.hoverID {
 		a.hoverID = newHover
 		winui.SetAnimTimer(true)
@@ -776,8 +1348,12 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	if !down {
+		wasSeeking := a.draggingSeek
 		a.draggingSeek = false
 		a.draggingVol = false
+		if wasSeeking && a.view == ViewPlayer {
+			a.syncActiveWatchProgress(true)
+		}
 		return
 	}
 
@@ -808,7 +1384,7 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 		if a.trackMenuOpen || a.qualityMenuOpen {
 			a.trackMenuOpen = false
 			a.qualityMenuOpen = false
-		} else {
+		} else if !a.quickPlayLoading && a.quickPlayErr == "" {
 			a.player.TogglePause()
 		}
 		winui.RequestRedraw()

@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"watchit/internal/model"
@@ -16,7 +17,8 @@ var (
 	reIMDbRating     = regexp.MustCompile(`(?is)imdb\.com/title/[^"']*"[^>]*>.*?<strong[^>]*>([^<]+)</strong>`)
 	reSatisfaction   = regexp.MustCompile(`(?is)<span[^>]*class="[^"]*feedback-satisfaction[^"]*"[^>]*>([^<]+)</span>`)
 	reGroupTitleP    = regexp.MustCompile(`(?is)<p[^>]*class="[^"]*title[^"]*"[^>]*>(.*?)</p>`)
-	reSpanText       = regexp.MustCompile(`(?is)<span[^>]*class="[^"]*\btext\b[^"]*"[^>]*>(.*?)</span>`)
+	reSpanText       = regexp.MustCompile(`(?is)<span[^>]*class="(?:[^"]*\s)?text(?:\s[^"]*)?"[^>]*>(.*?)</span>`)
+	reQualityAfter   = regexp.MustCompile(`(?is)کیفیت\s*:?\s*</span>\s*(?:<span[^>]*>)?\s*([^<\r\n]+)`)
 	reEncoderText    = regexp.MustCompile(`(?is)انکودر\s*:?\s*</span>\s*([^<\r\n]+)`)
 	reRuntimeText    = regexp.MustCompile(`(?is)زمان\s*:\s*([^<\r\n]+)`)
 	reAgeText        = regexp.MustCompile(`(?is)رده‌سنی\s*:\s*([^<\r\n]+)`)
@@ -270,8 +272,22 @@ func (c *Client) parseSeriesDownloads(scope string) []model.SeasonBlock {
 
 		if strings.Contains(seasonHTML, `class="download-list`) {
 			sb.Groups = c.parseModernSeasonGroups(seasonHTML)
-		} else {
-			sb.FolderLinks = c.parseLegacySeasonLinks(seasonHTML)
+		}
+
+		// Also parse direct/folder links outside download-list (legacy multi-season packs or mixed boxes)
+		if len(sb.Groups) == 0 || strings.Contains(seasonHTML, `class="series-downloaditems`) {
+			seen := make(map[string]struct{})
+			for _, grp := range sb.Groups {
+				for _, it := range grp.Items {
+					seen[it.URL] = struct{}{}
+				}
+			}
+			for _, fl := range c.parseLegacySeasonLinks(seasonHTML) {
+				if _, dup := seen[fl.URL]; !dup {
+					sb.FolderLinks = append(sb.FolderLinks, fl)
+					seen[fl.URL] = struct{}{}
+				}
+			}
 		}
 
 		if sb.Title != "" && (len(sb.Groups) > 0 || len(sb.FolderLinks) > 0) {
@@ -319,10 +335,7 @@ func (c *Client) parseModernSeasonGroups(seasonHTML string) []model.DownloadGrou
 			liPos := liSearch + liIdx
 			liHTML, liEnd := findBalancedTag(groupHTML, liPos, "li")
 
-			quality := ""
-			if qm := reSpanText.FindStringSubmatch(liHTML); len(qm) > 1 {
-				quality = cleanText(qm[1])
-			}
+			quality := extractQualityText(liHTML)
 			encoder := ""
 			if em := reEncoderText.FindStringSubmatch(liHTML); len(em) > 1 {
 				encoder = sanitizeMeta(cleanText(em[1]))
@@ -350,27 +363,85 @@ func (c *Client) parseModernSeasonGroups(seasonHTML string) []model.DownloadGrou
 	return groups
 }
 
+func extractQualityText(liHTML string) string {
+	if qm := reSpanText.FindStringSubmatch(liHTML); len(qm) > 1 {
+		q := cleanText(qm[1])
+		if q != "" && !strings.Contains(q, "تعداد قسمت") && !strings.Contains(q, "انکودر") && !strings.Contains(q, "میانگین حجم") {
+			return q
+		}
+	}
+	if qm := reQualityAfter.FindStringSubmatch(liHTML); len(qm) > 1 {
+		q := cleanText(qm[1])
+		if q != "" && !strings.Contains(q, "تعداد قسمت") && !strings.Contains(q, "انکودر") && !strings.Contains(q, "میانگین حجم") {
+			return q
+		}
+	}
+	return ""
+}
+
+func (c *Client) isSiteNavigationURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	lowPath := strings.ToLower(u.Path)
+	for _, seg := range []string{"/profile", "/login", "/register", "/wp-login", "/actors/", "/directors/", "/genres/"} {
+		if strings.Contains(lowPath, seg) {
+			return true
+		}
+	}
+	if baseU, bErr := url.Parse(c.baseURL); bErr == nil && u.Host != "" && strings.EqualFold(u.Host, baseU.Host) && !isPlayableOrMediaURL(raw) {
+		return true
+	}
+	if u.Host == "" && strings.HasPrefix(raw, "/") && !isPlayableOrMediaURL(raw) {
+		return true
+	}
+	return false
+}
+
 func (c *Client) parseLegacySeasonLinks(seasonHTML string) []model.DownloadItem {
 	var items []model.DownloadItem
+	seen := make(map[string]struct{})
 	for _, aMatch := range reAnchorTag.FindAllString(seasonHTML, -1) {
 		openA := reOpenAnchor.FindString(aMatch)
 		cls := extractAttr(openA, "class")
 		if strings.Contains(cls, "require-login") {
 			continue
 		}
-		href := extractAttr(openA, "href")
-		if href == "" || href == "#" {
+		href := strings.TrimSpace(extractAttr(openA, "href"))
+		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(strings.ToLower(href), "javascript:") || strings.Contains(href, "?playit=") {
 			continue
 		}
-		label := cleanText(aMatch)
-		if label == "" {
+		if c.isSiteNavigationURL(href) {
 			continue
 		}
+		isMedia := isPlayableOrMediaURL(href)
 		isFolder := strings.HasSuffix(strings.Split(href, "?")[0], "/")
+		if !isMedia && !isFolder {
+			continue
+		}
+		if _, dup := seen[href]; dup {
+			continue
+		}
+		seen[href] = struct{}{}
+
+		rawLabel := cleanText(aMatch)
+		if rawLabel == "" && !isFolder {
+			rawLabel = filenameFromURL(href)
+		}
+		if rawLabel == "" {
+			continue
+		}
+		label := rawLabel
+		if !isFolder {
+			label = model.CleanEpisodeLabel(rawLabel, href)
+		}
 		items = append(items, model.DownloadItem{
-			Label:    label,
-			URL:      href,
-			IsFolder: isFolder,
+			Label:     label,
+			Quality:   model.DetectQualityLabel(rawLabel, href),
+			URL:       href,
+			IsFolder:  isFolder,
+			AudioKind: model.DetectAudioKind(rawLabel, href),
 		})
 	}
 	return items
@@ -379,38 +450,45 @@ func (c *Client) parseLegacySeasonLinks(seasonHTML string) []model.DownloadItem 
 func (c *Client) extractEpisodeItems(liHTML, quality, encoder, kind string) []model.DownloadItem {
 	var items []model.DownloadItem
 	seen := make(map[string]struct{})
+	addItem := func(href, rawLabel string) {
+		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(strings.ToLower(href), "javascript:") {
+			return
+		}
+		if strings.Contains(href, "?playit=") || !isPlayableOrMediaURL(href) {
+			return
+		}
+		if _, dup := seen[href]; dup {
+			return
+		}
+		seen[href] = struct{}{}
+
+		q := strings.TrimSpace(quality)
+		if q == "" {
+			q = model.DetectQualityLabel(rawLabel, href)
+		}
+		lbl := model.CleanEpisodeLabel(rawLabel, href)
+		items = append(items, model.DownloadItem{
+			Label:     lbl,
+			Quality:   q,
+			Encoder:   encoder,
+			URL:       href,
+			AudioKind: kind,
+		})
+	}
+
 	for _, aMatch := range reAnchorTag.FindAllString(liHTML, -1) {
 		openA := reOpenAnchor.FindString(aMatch)
 		cls := extractAttr(openA, "class")
 		if strings.Contains(cls, "require-login") {
 			continue
 		}
-		href := extractAttr(openA, "href")
-		if href == "" || href == "#" {
-			continue
+		href := strings.TrimSpace(extractAttr(openA, "href"))
+		addItem(href, cleanText(aMatch))
+	}
+	for _, m := range reHandleDownload.FindAllStringSubmatch(liHTML, -1) {
+		if len(m) > 1 {
+			addItem(strings.TrimSpace(m[1]), "")
 		}
-		if strings.Contains(href, "?playit=") {
-			continue
-		}
-		if !isPlayableOrMediaURL(href) {
-			continue
-		}
-		if _, dup := seen[href]; dup {
-			continue
-		}
-		seen[href] = struct{}{}
-
-		label := cleanText(aMatch)
-		if label == "" {
-			label = filenameFromURL(href)
-		}
-		items = append(items, model.DownloadItem{
-			Label:     label,
-			Quality:   quality,
-			Encoder:   encoder,
-			URL:       href,
-			AudioKind: kind,
-		})
 	}
 	return items
 }
@@ -446,10 +524,7 @@ func (c *Client) parseDownloadLists(scope string) []model.DownloadGroup {
 			liPos := liSearch + liIdx
 			liHTML, liEnd := findBalancedTag(groupHTML, liPos, "li")
 
-			quality := ""
-			if qm := reSpanText.FindStringSubmatch(liHTML); len(qm) > 1 {
-				quality = cleanText(qm[1])
-			}
+			quality := extractQualityText(liHTML)
 			encoder := ""
 			if em := reEncoderText.FindStringSubmatch(liHTML); len(em) > 1 {
 				encoder = sanitizeMeta(cleanText(em[1]))
@@ -506,49 +581,161 @@ func extractMovieDirectURL(liHTML string) string {
 	return ""
 }
 
-// FetchDirectoryEpisodes fetches a legacy season directory listing and returns playable episode URLs.
+// FetchDirectoryEpisodes fetches a legacy season directory listing and returns playable episode URLs
+// (including 1 level of nested quality/audio subdirectories if present).
 func (c *Client) FetchDirectoryEpisodes(ctx context.Context, dirURL string) ([]model.DownloadItem, error) {
 	body, _, err := c.FetchBytes(ctx, dirURL, 5*time.Minute, "")
 	if err != nil {
 		return nil, err
 	}
-	return ParseDirectoryListing(dirURL, string(body)), nil
+	files, subDirs := parseDirectoryHTML(dirURL, string(body))
+	if len(subDirs) == 0 {
+		return files, nil
+	}
+
+	var validSubs []model.DownloadItem
+	for _, sd := range subDirs {
+		if isIgnoredMediaSubdir(sd.Label) {
+			continue
+		}
+		validSubs = append(validSubs, sd)
+		if len(validSubs) >= 10 {
+			break
+		}
+	}
+	if len(validSubs) == 0 {
+		return files, nil
+	}
+
+	subResults := make([][]model.DownloadItem, len(validSubs))
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	for i, sd := range validSubs {
+		wg.Add(1)
+		go func(idx int, sub model.DownloadItem) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			sBody, _, sErr := c.FetchBytes(ctx, sub.URL, 5*time.Minute, "")
+			if sErr != nil {
+				return
+			}
+			subFiles, _ := parseDirectoryHTML(sub.URL, string(sBody))
+			subQ := model.DetectQualityLabel(sub.Label, sub.URL)
+			subAudio := model.DetectAudioKind(sub.Label, sub.URL)
+			for j := range subFiles {
+				if subFiles[j].Quality == "" && subQ != "" {
+					subFiles[j].Quality = subQ
+				}
+				if subFiles[j].AudioKind == "" && subAudio != "" {
+					subFiles[j].AudioKind = subAudio
+				}
+			}
+			subResults[idx] = subFiles
+		}(i, sd)
+	}
+	wg.Wait()
+
+	seen := make(map[string]struct{}, len(files))
+	for _, it := range files {
+		seen[it.URL] = struct{}{}
+	}
+	for _, sf := range subResults {
+		for _, it := range sf {
+			if _, dup := seen[it.URL]; !dup {
+				seen[it.URL] = struct{}{}
+				files = append(files, it)
+			}
+		}
+	}
+	return files, nil
+}
+
+func isIgnoredMediaSubdir(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(strings.TrimRight(name, "/")))
+	switch low {
+	case "sub", "subs", "subtitle", "subtitles", "srt", "poster", "posters", "cover", "covers", "sample", "samples", "trailer", "trailers", "extras":
+		return true
+	}
+	return strings.Contains(low, "subtitle") || strings.Contains(low, "sample") || strings.Contains(low, "trailer")
 }
 
 // ParseDirectoryListing extracts playable video files from an Apache/Nginx directory index HTML page.
 func ParseDirectoryListing(baseDirURL, htmlDoc string) []model.DownloadItem {
+	files, _ := parseDirectoryHTML(baseDirURL, htmlDoc)
+	return files
+}
+
+func parseDirectoryHTML(baseDirURL, htmlDoc string) (files []model.DownloadItem, subDirs []model.DownloadItem) {
 	base, err := url.Parse(baseDirURL)
-	var items []model.DownloadItem
-	seen := make(map[string]struct{})
+	basePathClean := ""
+	if err == nil {
+		basePathClean = strings.TrimRight(base.Path, "/") + "/"
+	}
+	seenFiles := make(map[string]struct{})
+	seenDirs := make(map[string]struct{})
+
 	for _, aMatch := range reAnchorTag.FindAllString(htmlDoc, -1) {
 		openA := reOpenAnchor.FindString(aMatch)
-		href := extractAttr(openA, "href")
-		if href == "" || href == "../" || strings.HasPrefix(href, "?") || strings.HasPrefix(href, "#") {
+		href := strings.TrimSpace(extractAttr(openA, "href"))
+		if href == "" || href == "../" || href == "./" || strings.HasPrefix(href, "?") || strings.HasPrefix(href, "#") {
 			continue
 		}
 		resolved := href
+		var refU *url.URL
 		if err == nil {
-			if ref, rErr := url.Parse(href); rErr == nil {
-				resolved = base.ResolveReference(ref).String()
+			if rParsed, rErr := url.Parse(href); rErr == nil {
+				refU = base.ResolveReference(rParsed)
+				resolved = refU.String()
 			}
 		}
-		if !isPlayableOrMediaURL(resolved) {
+		rawLabel := cleanText(aMatch)
+		noQuery := strings.Split(resolved, "?")[0]
+
+		if isPlayableOrMediaURL(resolved) {
+			if _, dup := seenFiles[resolved]; dup {
+				continue
+			}
+			seenFiles[resolved] = struct{}{}
+			if rawLabel == "" || strings.HasSuffix(rawLabel, "..") || strings.HasSuffix(rawLabel, "..>") {
+				rawLabel = filenameFromURL(resolved)
+			}
+			files = append(files, model.DownloadItem{
+				Label:     model.CleanEpisodeLabel(rawLabel, resolved),
+				Quality:   model.DetectQualityLabel(rawLabel, filenameFromURL(resolved), baseDirURL),
+				URL:       resolved,
+				AudioKind: model.DetectAudioKind(rawLabel, filenameFromURL(resolved), baseDirURL),
+			})
 			continue
 		}
-		if _, dup := seen[resolved]; dup {
-			continue
+
+		if strings.HasSuffix(noQuery, "/") && refU != nil && err == nil {
+			if refU.RawQuery != "" || !strings.EqualFold(refU.Host, base.Host) {
+				continue
+			}
+			refPathClean := strings.TrimRight(refU.Path, "/") + "/"
+			if len(refPathClean) <= len(basePathClean) || !strings.HasPrefix(refPathClean, basePathClean) {
+				continue
+			}
+			if _, dup := seenDirs[resolved]; dup {
+				continue
+			}
+			seenDirs[resolved] = struct{}{}
+			dirName := strings.Trim(strings.TrimPrefix(refPathClean, basePathClean), "/")
+			if decoded, decErr := url.PathUnescape(dirName); decErr == nil && decoded != "" {
+				dirName = decoded
+			}
+			if dirName == "" {
+				dirName = rawLabel
+			}
+			subDirs = append(subDirs, model.DownloadItem{
+				Label:    dirName,
+				URL:      resolved,
+				IsFolder: true,
+			})
 		}
-		seen[resolved] = struct{}{}
-		label := cleanText(aMatch)
-		if label == "" || strings.HasSuffix(label, "..") {
-			label = filenameFromURL(resolved)
-		}
-		items = append(items, model.DownloadItem{
-			Label: label,
-			URL:   resolved,
-		})
 	}
-	return items
+	return files, subDirs
 }
 
 func detectGroupKind(groupHTML string) string {

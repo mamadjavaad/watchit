@@ -1,10 +1,12 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"watchit/internal/history"
 	"watchit/internal/model"
 	"watchit/internal/winui"
 )
@@ -14,10 +16,7 @@ func (a *App) renderHome() {
 	h := float32(a.height)
 	accent := a.theme.Preset.Accent
 
-	padX := float32(44)
-	if w < 960 {
-		padX = 28
-	}
+	padX := layoutPadX(w)
 	contentW := w - padX*2
 
 	a.dataMu.Lock()
@@ -42,7 +41,15 @@ func (a *App) renderHome() {
 			title = "محتوایی دریافت نشد"
 			detail = "عنوانی از سایت دریافت نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید."
 		}
-		card := winui.Rect{X: w*0.5 - 230, Y: h*0.36, W: 460, H: 176}
+		errW := float32(460)
+		if contentW < errW {
+			errW = contentW
+		}
+		errY := h * 0.36
+		if errY < headerHeight+24 {
+			errY = headerHeight + 24
+		}
+		card := winui.Rect{X: (w - errW) * 0.5, Y: errY, W: errW, H: 176}
 		a.drawGlassPanel(card, 16, 0.4, ColCrimson)
 		winui.DrawText(title, winui.Rect{X: card.X + 24, Y: card.Y + 24, W: card.W - 48, H: 28}, 16, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 		winui.DrawText(detail, winui.Rect{X: card.X + 24, Y: card.Y + 56, W: card.W - 48, H: 46}, 12.5, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, true)
@@ -67,9 +74,25 @@ func (a *App) renderHome() {
 			a.heroIdx = 0
 		}
 		hero := hp.Hero[a.heroIdx]
-		heroH := float32(468)
-		if w < 960 {
-			heroH = 380
+		heroH := contentW / 2.15
+		minHeroH := float32(430)
+		switch {
+		case w < 560:
+			minHeroH = 260
+		case w < 760:
+			minHeroH = 320
+		}
+		if heroH < minHeroH {
+			heroH = minHeroH
+		}
+		if heroH > 600 {
+			heroH = 600
+		}
+		if maxHeroH := h * 0.68; heroH > maxHeroH {
+			heroH = maxHeroH
+		}
+		if heroH < 250 {
+			heroH = 250
 		}
 		heroR := winui.Rect{X: padX, Y: y, W: contentW, H: heroH}
 		heroHover := a.getHover("home:hero")
@@ -83,7 +106,7 @@ func (a *App) renderHome() {
 				a.drawScaledGlow(heroR.X+heroR.W*0.30, heroR.Y+heroR.H*0.58, heroR.W*0.55, heroH*0.72, a.theme.Preset.Glow, 0.20+0.06*heroHover)
 			}
 
-			a.drawCachedImage(hero.BannerURL, heroR, 20, true, 1.0)
+			a.drawCachedImageAligned(hero.BannerURL, heroR, 20, true, 0.12, 1.0)
 
 			// Light right & bottom 4-stop vignettes preserving full brightness across hero artwork
 			winui.FillGrad4Rect(
@@ -105,46 +128,77 @@ func (a *App) renderHome() {
 
 			// Bottom-right RTL editorial stack (consistent across all slides: Title + Watch/Info CTAs)
 			inPad := float32(40)
+			if w < 560 {
+				inPad = 18
+			} else if w < 760 {
+				inPad = 24
+			}
+			titleSize := float32(36)
+			if w < 640 {
+				titleSize = 22
+			} else if w < 960 {
+				titleSize = 28
+			}
+			watchW, infoW, btnH, btnFont := float32(158), float32(146), float32(44), float32(14)
+			if w < 640 {
+				watchW, infoW, btnH, btnFont = 132, 118, 38, 12.5
+			}
 			rightEdge := heroR.X + heroR.W - inPad
-			blockW := heroR.W * 0.58
+			availTitleW := heroR.W - inPad*2
+			blockW := availTitleW
+			if w >= 760 {
+				blockW = heroR.W * 0.60
+			}
 			blockX := rightEdge - blockW
-			btnY := heroR.Y + heroH - 80
-			titleY := btnY - 68
+			btnY := heroR.Y + heroH - btnH - 28
+			titleGap := float32(64)
+			if titleSize < 30 {
+				titleGap = 54
+			}
+			titleY := btnY - titleGap
 
-			drawShadowText(hero.Title, winui.Rect{X: blockX, Y: titleY, W: blockW, H: 52},
-				36, 700, ColText, alignRightEdge(hero.Title), winui.VAlignCenter, false, true)
+			drawShadowText(hero.Title, winui.Rect{X: blockX, Y: titleY, W: blockW, H: 50},
+				titleSize, 700, ColText, alignRightEdge(hero.Title), winui.VAlignCenter, false, true)
 
-			watchBtn := winui.Rect{X: rightEdge - 158, Y: btnY, W: 158, H: 44}
-			infoBtn := winui.Rect{X: watchBtn.X - 12 - 146, Y: btnY, W: 146, H: 44}
-			a.drawPillButton(watchBtn, "تماشا کنید", winui.IconPlay, 14, a.getHover("home:hero_btn"), true, accent)
-			a.drawPillButton(infoBtn, "جزئیات بیشتر", -1, 14, a.getHover("home:hero_info"), false, accent)
+			watchBtn := winui.Rect{X: rightEdge - watchW, Y: btnY, W: watchW, H: btnH}
+			a.drawPillButton(watchBtn, "تماشا کنید", winui.IconPlay, btnFont, a.getHover("home:hero_btn"), true, accent)
 
 			a.registerHit("home:hero", heroR, true, func(_, _ float32) {
 				a.openDetail(hero.URL)
 			})
+			heroURL := hero.URL
+			heroTitle := hero.Title
 			a.registerHit("home:hero_btn", watchBtn, true, func(_, _ float32) {
-				a.openDetail(hero.URL)
+				a.quickPlayFromURL(heroURL, heroTitle)
 			})
-			a.registerHit("home:hero_info", infoBtn, true, func(_, _ float32) {
-				a.openDetail(hero.URL)
-			})
+			if availTitleW >= 270 {
+				infoBtn := winui.Rect{X: watchBtn.X - 12 - infoW, Y: btnY, W: infoW, H: btnH}
+				a.drawPillButton(infoBtn, "جزئیات بیشتر", -1, btnFont, a.getHover("home:hero_info"), false, accent)
+				a.registerHit("home:hero_info", infoBtn, true, func(_, _ float32) {
+					a.openDetail(hero.URL)
+				})
+			}
 
-			// Hero RTL vertical edge pills (< left Next / > right Prev) centered vertically on hero edges
+			// Hero RTL vertical edge pills (< left Next / > right Prev)
 			if len(hp.Hero) > 1 {
-				const (
-					pillW = float32(32)
-					pillH = float32(56)
-					pillR = float32(10)
-				)
+				pillW, pillH, pillR := float32(32), float32(56), float32(10)
+				inset := float32(16)
+				chevSz := float32(16)
 				pillY := heroR.Y + (heroH-pillH)*0.5
+				if w < 640 {
+					pillW, pillH, pillR = 26, 44, 9
+					inset = 10
+					chevSz = 14
+					pillY = heroR.Y + heroH*0.34
+				}
 				navBtns := []struct {
 					id   string
 					x    float32
 					icon int
 					step int
 				}{
-					{"home:hero_next", heroR.X + 16, winui.IconChevronLeft, 1},
-					{"home:hero_prev", heroR.X + heroR.W - 48, winui.IconChevronRight, -1},
+					{"home:hero_next", heroR.X + inset, winui.IconChevronLeft, 1},
+					{"home:hero_prev", heroR.X + heroR.W - inset - pillW, winui.IconChevronRight, -1},
 				}
 				for _, nb := range navBtns {
 					r := winui.Rect{X: nb.x, Y: pillY, W: pillW, H: pillH}
@@ -160,7 +214,7 @@ func (a *App) renderHome() {
 					}
 					winui.FillRoundedRect(r, pillR, fill)
 					winui.StrokeRoundedRect(r, pillR, 1.2, lerpColor(winui.RGBA(255, 255, 255, 0.26), accent.WithAlpha(0.92), hov))
-					winui.DrawIcon(nb.icon, cx, cy, 16, 2.2, winui.RGBA(255, 255, 255, 0.96))
+					winui.DrawIcon(nb.icon, cx, cy, chevSz, 2.2, winui.RGBA(255, 255, 255, 0.96))
 
 					stepDelta := nb.step
 					a.registerHit(nb.id, r, true, func(_, _ float32) {
@@ -170,16 +224,16 @@ func (a *App) renderHome() {
 				}
 			}
 		}
-		y += heroH + 36
+		y += heroH + 30
+	}
+
+	// 1.5. Continue Watching RTL Landscape Rail (right below hero spotlight)
+	if len(a.watchHistory) > 0 {
+		y = a.renderContinueWatchingRow(padX, y, contentW, w, h)
 	}
 
 	// 2. Netflix Poster Showcase Rails
-	const (
-		cardW   = float32(166)
-		cardH   = float32(246)
-		cardGap = float32(14)
-		rowH    = float32(396)
-	)
+	cardW, cardH, cardGap, rowH := cardMetrics(w)
 
 	for sIdx, sec := range hp.Sections {
 		if y+rowH > 0 && y < h {
@@ -206,6 +260,13 @@ func (a *App) renderSectionRow(sIdx int, sec model.Section, padX, y, contentW, c
 	maxRowScroll := float32(len(sec.Items))*(cardW+cardGap) - cardGap - contentW
 	if maxRowScroll < 0 {
 		maxRowScroll = 0
+	}
+	if scrollX > maxRowScroll {
+		scrollX = maxRowScroll
+		a.rowScrollX[rowID] = maxRowScroll
+	}
+	if a.rowTargetX[rowID] > maxRowScroll {
+		a.rowTargetX[rowID] = maxRowScroll
 	}
 
 	rowView := winui.Rect{X: padX - 16, Y: y + 36, W: contentW + 32, H: cardH + 88}
@@ -326,5 +387,243 @@ func (a *App) renderMediaCard(id string, card model.MediaCard, x, y, cardW, card
 
 	a.registerHit(id, hitR, true, func(_, _ float32) {
 		a.openDetail(card.URL)
+	})
+}
+
+func continueCardMetrics(w float32) (cardW, cardH, cardGap float32) {
+	switch {
+	case w >= 1000:
+		return 292, 164, 14
+	case w >= 680:
+		return 256, 144, 12
+	default:
+		return 224, 126, 10
+	}
+}
+
+func (a *App) renderContinueWatchingRow(padX, y, contentW, w, h float32) float32 {
+	cardW, cardH, cardGap := continueCardMetrics(w)
+	rowH := float32(46) + cardH + 30
+	if y+rowH <= 0 || y >= h {
+		return y + rowH
+	}
+
+	const rowID = "home:continue"
+	heading := "ادامه تماشا"
+	winui.DrawText(heading, winui.Rect{X: padX, Y: y, W: contentW, H: 32}, 20, 700, ColText, alignRightEdge(heading), winui.VAlignCenter, false, true)
+
+	scrollX := a.rowScrollX[rowID]
+	maxRowScroll := float32(len(a.watchHistory))*(cardW+cardGap) - cardGap - contentW
+	if maxRowScroll < 0 {
+		maxRowScroll = 0
+	}
+	if scrollX > maxRowScroll {
+		scrollX = maxRowScroll
+		a.rowScrollX[rowID] = maxRowScroll
+	}
+	if a.rowTargetX[rowID] > maxRowScroll {
+		a.rowTargetX[rowID] = maxRowScroll
+	}
+
+	cardY := y + 46
+	rowView := winui.Rect{X: padX - 16, Y: y + 36, W: contentW + 32, H: cardH + 32}
+	a.registerRowRegion(rowID, rowView, maxRowScroll)
+
+	winui.PushRectClip(rowView)
+	cx := padX + contentW - cardW + scrollX
+	for i, entry := range a.watchHistory {
+		if cx+cardW >= padX-48 && cx <= padX+contentW+48 {
+			a.renderContinueCard(i, entry, cx, cardY, cardW, cardH)
+		}
+		cx -= cardW + cardGap
+	}
+	winui.PopRectClip()
+
+	if maxRowScroll > 8 {
+		a.renderRailChevronsRTL(rowID, padX, contentW, cardY, cardH, 64, (cardW+cardGap)*2, scrollX, maxRowScroll)
+	}
+	return y + rowH
+}
+
+func formatContinueContext(e history.Entry) string {
+	season := strings.TrimSpace(e.SeasonTitle)
+	ep := strings.TrimSpace(e.EpisodeLabel)
+	switch {
+	case season != "" && ep != "":
+		if strings.Contains(ep, season) {
+			return ep
+		}
+		return season + " · " + ep
+	case ep != "":
+		return ep
+	case season != "":
+		return season
+	case strings.TrimSpace(e.Quality) != "":
+		return strings.TrimSpace(e.Quality)
+	default:
+		return ""
+	}
+}
+
+func formatContinueRemaining(e history.Entry) string {
+	if e.Duration > 0 {
+		rem := e.Duration - e.Position
+		if rem <= 5 {
+			return "پخش کامل"
+		}
+		if rem < 60 {
+			return "کمتر از ۱ دقیقه مانده"
+		}
+		mins := int((rem + 30) / 60)
+		return fmt.Sprintf("%d دقیقه مانده", mins)
+	}
+	if e.Position > 1 {
+		return "ادامه تماشا"
+	}
+	return "شروع تماشا"
+}
+
+func (a *App) renderContinueCard(idx int, entry history.Entry, x, y, cardW, cardH float32) {
+	cardID := fmt.Sprintf("cw:%d", idx)
+	delID := fmt.Sprintf("cw_del:%d", idx)
+	hov := a.getHover(cardID)
+	delHov := a.getHover(delID)
+	vHov := hov
+	if delHov*0.55 > vHov {
+		vHov = delHov * 0.55
+	}
+
+	accent := a.theme.Preset.Accent
+	scale := 1.0 + 0.03*vHov
+	dw := cardW * scale
+	dh := cardH * scale
+	dx := x - (dw-cardW)*0.5
+	dy := y - (dh-cardH)*0.5
+
+	cardR := winui.Rect{X: dx, Y: dy, W: dw, H: dh}
+	hitR := winui.Rect{X: x, Y: y, W: cardW, H: cardH}
+
+	if vHov > 0.02 {
+		a.drawScaledGlow(cardR.X+dw*0.5, cardR.Y+dh*0.5, dw*0.64, dh*0.64, a.theme.Preset.Glow, 0.24*vHov)
+	}
+
+	thumbURL := entry.ImageURL
+	if thumbURL == "" {
+		thumbURL = entry.PosterURL
+	}
+	a.drawCachedImageAligned(thumbURL, cardR, 14, true, 0.20, 1.0)
+
+	// Smooth dark gradient over lower 72% so typography and progress bar remain readable on bright frames
+	scrimH := dh * 0.72
+	winui.FillGrad4Rect(
+		winui.Rect{X: cardR.X, Y: cardR.Y + dh - scrimH, W: dw, H: scrimH},
+		14, true, 0.32, 0.68,
+		winui.RGBA(10, 10, 14, 0.00),
+		winui.RGBA(10, 10, 14, 0.22),
+		winui.RGBA(10, 10, 14, 0.70),
+		winui.RGBA(10, 10, 14, 0.92),
+	)
+
+	strokeCol := lerpColor(ColBorder, accent.WithAlpha(0.90), vHov)
+	winui.StrokeRoundedRect(cardR, 14, 1.0+0.6*vHov, strokeCol)
+
+	// Centered Play badge
+	playCX := cardR.X + dw*0.5
+	playCY := cardR.Y + dh*0.41
+	playBg := lerpColor(winui.RGBA(14, 14, 18, 0.52), winui.RGBA(18, 18, 24, 0.86), hov)
+	playStroke := lerpColor(winui.RGBA(255, 255, 255, 0.34), accent.WithAlpha(0.95), hov)
+	winui.FillCircle(playCX, playCY, 20, playBg)
+	winui.StrokeRoundedRect(winui.Rect{X: playCX - 20, Y: playCY - 20, W: 40, H: 40}, 20, 1.3, playStroke)
+	playIconCol := lerpColor(winui.RGBA(255, 255, 255, 0.92), accent, hov*0.75)
+	if a.theme.Preset.UseGradient {
+		playIconCol = lerpColor(winui.RGBA(255, 255, 255, 0.92), a.theme.Preset.Hover, hov*0.75)
+	}
+	winui.DrawIcon(winui.IconPlay, playCX+1.5, playCY, 16, 0, playIconCol)
+
+	// Top-right episode / season / quality pill
+	if ctxBadge := formatContinueContext(entry); ctxBadge != "" {
+		maxBadgeW := dw - 58
+		if maxBadgeW > 40 {
+			tw := winui.MeasureTextWidth(ctxBadge, 10.5, 600)
+			pw := tw + 18
+			if pw > maxBadgeW {
+				pw = maxBadgeW
+			}
+			pillR := winui.Rect{X: cardR.X + dw - 10 - pw, Y: cardR.Y + 10, W: pw, H: 24}
+			winui.FillRoundedRect(pillR, 12, winui.RGBA(12, 12, 18, 0.80))
+			winui.StrokeRoundedRect(pillR, 12, 1.0, winui.RGBA(255, 255, 255, 0.16))
+			winui.DrawText(ctxBadge, winui.Rect{X: pillR.X + 7, Y: pillR.Y, W: pillR.W - 14, H: pillR.H},
+				10.5, 600, ColText, alignRightEdge(ctxBadge), winui.VAlignCenter, false, true)
+		}
+	}
+
+	// Bottom text overlay: Title + time/remaining status
+	padIn := float32(12)
+	textW := dw - padIn*2
+	barY := cardR.Y + dh - 11
+	metaY := barY - 21
+	titleY := metaY - 23
+
+	drawShadowText(entry.Title, winui.Rect{X: cardR.X + padIn, Y: titleY, W: textW, H: 22},
+		13.5, 700, lerpColor(ColText, winui.RGBA(255, 255, 255, 1.0), vHov), alignRightEdge(entry.Title), winui.VAlignCenter, false, true)
+
+	timeStr := fmtDuration(entry.Position)
+	if entry.Duration > 0 {
+		timeStr = fmt.Sprintf("%s / %s", fmtDuration(entry.Position), fmtDuration(entry.Duration))
+	}
+	remStr := formatContinueRemaining(entry)
+
+	timeW := winui.MeasureTextWidth(timeStr, 11, 500) + 6
+	if timeW > textW*0.58 {
+		timeW = textW * 0.58
+	}
+	winui.DrawText(timeStr, winui.Rect{X: cardR.X + padIn, Y: metaY, W: timeW, H: 18},
+		11, 500, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, false)
+	if textW-timeW > 48 {
+		winui.DrawText(remStr, winui.Rect{X: cardR.X + padIn + timeW + 4, Y: metaY, W: textW - timeW - 4, H: 18},
+			11, 500, ColTextMuted, alignRightEdge(remStr), winui.VAlignCenter, false, true)
+	}
+
+	// Sleek playback progress bar along bottom edge
+	trackR := winui.Rect{X: cardR.X + padIn, Y: barY, W: textW, H: 4}
+	winui.FillRoundedRect(trackR, 2, winui.RGBA(255, 255, 255, 0.24))
+
+	frac := float32(0)
+	if entry.Duration > 0 && entry.Position > 0 {
+		frac = float32(entry.Position / entry.Duration)
+		if frac < 0 {
+			frac = 0
+		} else if frac > 1 {
+			frac = 1
+		}
+	}
+	fillW := trackR.W * frac
+	if entry.Position > 1 && fillW < 6 {
+		fillW = 6
+	}
+	if fillW > 0 {
+		barCol := accent
+		if a.theme.Preset.UseGradient {
+			barCol = a.theme.Preset.Hover
+		}
+		winui.FillRoundedRect(winui.Rect{X: trackR.X, Y: trackR.Y, W: fillW, H: trackR.H}, 2, barCol)
+	}
+
+	// Register card click FIRST, then Delete ('×') button LAST so '×' intercepts clicks cleanly
+	entryCopy := entry
+	a.registerHit(cardID, hitR, true, func(_, _ float32) {
+		a.resumeFromHistory(entryCopy)
+	})
+
+	delR := winui.Rect{X: cardR.X + 10, Y: cardR.Y + 10, W: 28, H: 28}
+	delBg := lerpColor(winui.RGBA(14, 14, 18, 0.80), ColCrimson.WithAlpha(0.94), delHov)
+	delBorder := lerpColor(winui.RGBA(255, 255, 255, 0.22), ColCrimson.WithAlpha(0.98), delHov)
+	winui.FillCircle(delR.X+14, delR.Y+14, 14, delBg)
+	winui.StrokeRoundedRect(delR, 14, 1.0, delBorder)
+	winui.DrawIcon(winui.IconClose, delR.X+14, delR.Y+14, 10.5, 2.0, winui.RGBA(255, 255, 255, 0.96))
+
+	delKey := entry.Key
+	a.registerHit(delID, delR, true, func(_, _ float32) {
+		a.removeFromHistory(delKey)
 	})
 }

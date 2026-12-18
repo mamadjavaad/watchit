@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
@@ -13,10 +13,7 @@ func (a *App) renderSearch() {
 	h := float32(a.height)
 	accent := a.theme.Preset.Accent
 
-	padX := float32(44)
-	if w < 960 {
-		padX = 28
-	}
+	padX := layoutPadX(w)
 	contentW := w - padX*2
 
 	a.dataMu.Lock()
@@ -43,7 +40,15 @@ func (a *App) renderSearch() {
 	}
 
 	if errMsg != "" {
-		card := winui.Rect{X: w*0.5 - 230, Y: h*0.36, W: 460, H: 176}
+		errW := float32(460)
+		if contentW < errW {
+			errW = contentW
+		}
+		errY := h * 0.36
+		if errY < headerHeight+24 {
+			errY = headerHeight + 24
+		}
+		card := winui.Rect{X: (w - errW) * 0.5, Y: errY, W: errW, H: 176}
 		a.drawGlassPanel(card, 16, 0.4, ColCrimson)
 		winui.DrawText("خطا در جستجو", winui.Rect{X: card.X + 24, Y: card.Y + 24, W: card.W - 48, H: 28}, 16, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 		winui.DrawText(errMsg, winui.Rect{X: card.X + 24, Y: card.Y + 56, W: card.W - 48, H: 46}, 12.5, 400, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, true)
@@ -64,16 +69,16 @@ func (a *App) renderSearch() {
 		return
 	}
 
+	minCardW, cardH, gapX, _ := cardMetrics(w)
 	const (
-		minCardW = float32(166)
-		gapX     = float32(18)
-		gapY     = float32(28)
-		cardH    = float32(246)
-		footerH  = float32(68)
+		gapY    = float32(28)
+		footerH = float32(68)
 	)
 	cols := int((contentW + gapX) / (minCardW + gapX))
-	if cols < 2 {
+	if contentW >= 280 && cols < 2 {
 		cols = 2
+	} else if cols < 1 {
+		cols = 1
 	}
 	cardW := (contentW - float32(cols-1)*gapX) / float32(cols)
 

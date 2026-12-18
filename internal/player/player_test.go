@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package player
 
@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -28,7 +27,7 @@ func TestFindFFmpegAndPlaySyntheticMedia(t *testing.T) {
 		"-c:a", "aac",
 		"-y", samplePath,
 	)
-	genCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideCmdWindow(genCmd)
 	if out, gErr := genCmd.CombinedOutput(); gErr != nil {
 		t.Fatalf("generate test video failed: %v (%s)", gErr, string(out))
 	}
@@ -102,7 +101,7 @@ func TestSoftSubtitlesStreaming(t *testing.T) {
 		"-metadata:s:s:0", "language=fas",
 		"-y", mkvPath,
 	)
-	genCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideCmdWindow(genCmd)
 	if out, gErr := genCmd.CombinedOutput(); gErr != nil {
 		t.Fatalf("generate subbed mkv failed: %v (%s)", gErr, string(out))
 	}

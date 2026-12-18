@@ -131,38 +131,79 @@ func TestParseMovieAndSeriesDetails(t *testing.T) {
 
 	modernSeriesHTML := `<section id="post-intro"><h1 class="entry-title">Tulsa King 2022</h1></section>
 	<section id="downloads">
-		<div class="download-season"><button>فصل اول <span class="btn btn-lighten">به اتمام رسیده</span></button>
-			<div class="download-list hardsub"><p class="title"><span>زیرنویس فارسی</span></p><ul><li>
-				<span class="text">WEB-DL 1080p</span><span class="text-muted">انکودر :</span> PSA
-				<div class="series-downloaditems">
-					<a class="require-login" href="https://www.myf2mi.top/series/tulsa-king/?playit=123">play</a>
-					<a href="https://cdn.example.top/Tulsa.S01E01.mkv">قسمت 01</a>
-					<a href="https://cdn.example.top/Tulsa.S01E02.mkv">قسمت 02</a>
-				</div>
-			</li></ul></div>
+		<div class="download-season"><button>فصل اول زیرنویس فارسی <span class="btn btn-lighten btn-primary">به اتمام رسیده</span></button>
+			<div class="download-list hardsub"><p class="title"><span>زیرنویس فارسی چسبیده بدون حذفیات</span></p><ul>
+				<li class="bg-body">
+					<div class="row g-3 p-3 align-items-center">
+						<div class="col-6"><span class="text-muted">تعداد قسمت‌ها :</span> 9</div>
+						<div class="col-12"><span>کیفیت :</span> <span class="text" dir="ltr">WEB-DL 1080p 10bit x265</span></div>
+						<div class="col-6"><span class="text-muted">انکودر :</span> PSA</div>
+					</div>
+					<div class="series-downloaditems">
+						<div class="d-flex">
+							<a class="require-login" href="https://www.myf2mi.top/series/tulsa-king/?playit=123">play</a>
+							<a href="#" onclick="handleDownloadClick('https://cdn.example.top/Tulsa.S01E01.1080p.mkv');return false;">KMPlayer</a>
+							<a href="https://cdn.example.top/Tulsa.S01E01.1080p.mkv">قسمت 01</a>
+						</div>
+						<div class="d-flex">
+							<a href="https://cdn.example.top/Tulsa.S01E02.1080p.mkv">قسمت 02</a>
+						</div>
+					</div>
+				</li>
+				<li class="bg-body">
+					<div class="row g-3 p-3 align-items-center">
+						<div class="col-6"><span class="text-muted">تعداد قسمت‌ها :</span> 9</div>
+						<div class="col-12"><span>کیفیت :</span> <span class="text" dir="ltr">WEB-DL 720p</span></div>
+						<div class="col-6"><span class="text-muted">انکودر :</span> Film2Media</div>
+					</div>
+					<div class="series-downloaditems">
+						<a href="https://cdn.example.top/Tulsa.S01E01.720p.mkv">قسمت 01</a>
+					</div>
+				</li>
+			</ul></div>
 		</div>
 	</section>`
 
 	sd := c.ParseDetail("https://www.myf2mi.top/series/tulsa-king/", modernSeriesHTML)
-	if !sd.IsSeries || len(sd.Seasons) != 1 || len(sd.Seasons[0].Groups) != 1 || len(sd.Seasons[0].Groups[0].Items) != 2 {
+	if !sd.IsSeries || len(sd.Seasons) != 1 || len(sd.Seasons[0].Groups) != 1 || len(sd.Seasons[0].Groups[0].Items) != 3 {
 		t.Fatalf("unexpected modern series detail: %+v", sd)
 	}
+	if sd.Seasons[0].Groups[0].Items[0].Quality != "WEB-DL 1080p 10bit x265" || sd.Seasons[0].Groups[0].Items[0].Encoder != "PSA" {
+		t.Fatalf("expected 1080p quality (not تعداد قسمت‌ها), got: %+v", sd.Seasons[0].Groups[0].Items[0])
+	}
+	if sd.Seasons[0].Groups[0].Items[2].Quality != "WEB-DL 720p" || sd.Seasons[0].Groups[0].Items[2].Encoder != "Film2Media" {
+		t.Fatalf("expected 720p second tier item, got: %+v", sd.Seasons[0].Groups[0].Items[2])
+	}
 
-	legacySeriesHTML := `<section id="downloads"></section>
-	<div class="download-season"><button>فصل اول تا پنجم</button><div class="series-downloaditems">
-		<a href="https://cdn.example.top/Series/The.Batman/S01/">دانلود فصل 1</a>
-	</div></div>`
-	ls := c.ParseDetail("https://www.myf2mi.top/series/the-batman/", legacySeriesHTML)
-	if len(ls.Seasons) != 1 || len(ls.Seasons[0].FolderLinks) != 1 || !ls.Seasons[0].FolderLinks[0].IsFolder {
-		t.Fatalf("unexpected legacy series detail: %+v", ls)
+	legacySeriesHTML := `<section id="downloads">
+		<div class="modal"><a href="https://www.myf2mi.top/profile/">ورود / ثبت‌نام</a></div>
+		<div class="download-season"><button>فصل اول تا ششم</button><div class="series-downloaditems">
+			<a href="https://cdn.example.top/xG3m/Serial/Community/S01/">دانلود فصل 1 </a>
+			<a href="https://cdn.example.top/xG3m/Serial/Community/S02/">دانلود فصل 2 </a>
+		</div></div>
+	</section>`
+	ls := c.ParseDetail("https://www.myf2mi.top/series/community/", legacySeriesHTML)
+	if len(ls.Seasons) != 1 || len(ls.Seasons[0].FolderLinks) != 2 || !ls.Seasons[0].FolderLinks[0].IsFolder {
+		t.Fatalf("unexpected legacy series detail (should exclude /profile/ and include 2 season folders): %+v", ls.Seasons)
 	}
 
 	dirHTML := `<pre><a href="../">../</a>
-	<a href="The.Batman.S01E01.720p.mkv">The.Batman.S01E01.720p.mkv</a>
-	<a href="The.Batman.S01E02.720p.mkv">The.Batman.S01E02.720p.mkv</a></pre>`
-	eps := ParseDirectoryListing("https://cdn.example.top/Series/The.Batman/S01/", dirHTML)
-	if len(eps) != 2 || eps[0].URL != "https://cdn.example.top/Series/The.Batman/S01/The.Batman.S01E01.720p.mkv" {
-		t.Fatalf("unexpected directory listing: %+v", eps)
+	<a href="Community.S01E01.480p.mkv">Community.S01E01.480p.mkv</a>
+	<a href="Community.S01E01.Pilot.720p.WEB-DL.x265.HEVC-Y2J.mp4">Community.S01E01.Pilot.720p.WEB-DL.x265.HEVC-Y2..&gt;</a>
+	<a href="720p/">720p/</a>
+	<a href="subs/">subs/</a></pre>`
+	eps, subDirs := parseDirectoryHTML("https://cdn.example.top/xG3m/Serial/Community/S01/", dirHTML)
+	if len(eps) != 2 {
+		t.Fatalf("unexpected directory listing count: %+v", eps)
+	}
+	if eps[0].Label != "قسمت 01" || eps[0].Quality != "480p" {
+		t.Fatalf("expected clean ep 01 480p, got: %+v", eps[0])
+	}
+	if eps[1].Label != "قسمت 01" || eps[1].Quality != "720p x265" {
+		t.Fatalf("expected clean ep 01 720p x265, got: %+v", eps[1])
+	}
+	if len(subDirs) != 2 || subDirs[0].Label != "720p" {
+		t.Fatalf("expected 2 subDirs detected (720p, subs), got: %+v", subDirs)
 	}
 
 	placeholderHTML := `<section id="post-intro">

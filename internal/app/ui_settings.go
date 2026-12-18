@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
@@ -24,6 +24,12 @@ func (a *App) renderSettingsDrawer() {
 	})
 
 	drawerW := float32(368)
+	if w-24 < drawerW {
+		drawerW = w - 24
+	}
+	if drawerW < 260 {
+		drawerW = 260
+	}
 	drawerX := w - drawerW*t
 	drawerR := winui.Rect{X: drawerX, Y: 0, W: drawerW, H: h}
 
@@ -35,6 +41,9 @@ func (a *App) renderSettingsDrawer() {
 	a.registerHit("set:panel", drawerR, false, func(_, _ float32) {})
 
 	pad := float32(24)
+	if drawerW < 320 {
+		pad = 18
+	}
 	cx := drawerX + pad
 	cw := drawerW - pad*2
 	y := float32(22)
@@ -64,6 +73,9 @@ func (a *App) renderSettingsDrawer() {
 	gap := float32(10)
 	swW := (cw - gap) * 0.5
 	swH := float32(50)
+	if h < 720 {
+		swH = 44
+	}
 
 	for i, preset := range AccentPresets {
 		col := i % 2
@@ -156,21 +168,27 @@ func (a *App) renderSettingsDrawer() {
 	}
 	y += segH + 28
 
-	// 3. Live Theme Preview Card
-	prevTitle := "پیش‌نمایش"
-	winui.DrawText(prevTitle, winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(prevTitle), winui.VAlignCenter, false, true)
-	y += 26
+	// 3. Live Theme Preview Card (only render if it fits comfortably above bottom Reset button)
+	if y+148 <= h-68 {
+		prevTitle := "پیش‌نمایش"
+		winui.DrawText(prevTitle, winui.Rect{X: cx, Y: y, W: cw, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(prevTitle), winui.VAlignCenter, false, true)
+		y += 26
 
-	prevR := winui.Rect{X: cx, Y: y, W: cw, H: 118}
-	a.drawGradientCard(prevR, 14, 0.45, a.theme.Preset.Glow)
-	prevName := "تم " + a.theme.Preset.Name
-	winui.DrawText(prevName, winui.Rect{X: cx + 18, Y: y + 14, W: cw - 36, H: 24}, 15, 700, ColText, alignRightEdge(prevName), winui.VAlignCenter, false, true)
-	prevNote := "تنظیمات به صورت خودکار ذخیره می‌شوند"
-	winui.DrawText(prevNote, winui.Rect{X: cx + 18, Y: y + 38, W: cw - 36, H: 20}, 11.5, 400, ColTextMuted, alignRightEdge(prevNote), winui.VAlignCenter, false, true)
+		prevR := winui.Rect{X: cx, Y: y, W: cw, H: 118}
+		a.drawGradientCard(prevR, 14, 0.45, a.theme.Preset.Glow)
+		prevName := "تم " + a.theme.Preset.Name
+		winui.DrawText(prevName, winui.Rect{X: cx + 18, Y: y + 14, W: cw - 36, H: 24}, 15, 700, ColText, alignRightEdge(prevName), winui.VAlignCenter, false, true)
+		prevNote := "تنظیمات به صورت خودکار ذخیره می‌شوند"
+		winui.DrawText(prevNote, winui.Rect{X: cx + 18, Y: y + 38, W: cw - 36, H: 20}, 11.5, 400, ColTextMuted, alignRightEdge(prevNote), winui.VAlignCenter, false, true)
 
-	sampleBtn := winui.Rect{X: cx + cw - 18 - 136, Y: y + 68, W: 136, H: 36}
-	a.drawPillButton(sampleBtn, "تماشا کنید", winui.IconPlay, 12.5, 0.35, true, a.theme.Preset.Accent)
-	drawBadge(cx+18, y+73, "4K HDR", a.theme.Preset.Accent.WithAlpha(0.20), ColText, 11)
+		sampleW := float32(136)
+		if cw-36 < sampleW+96 {
+			sampleW = 114
+		}
+		sampleBtn := winui.Rect{X: cx + cw - 18 - sampleW, Y: y + 68, W: sampleW, H: 36}
+		a.drawPillButton(sampleBtn, "تماشا کنید", winui.IconPlay, 12.5, 0.35, true, a.theme.Preset.Accent)
+		drawBadge(cx+18, y+73, "4K HDR", a.theme.Preset.Accent.WithAlpha(0.20), ColText, 11)
+	}
 
 	// Reset button at bottom
 	resetR := winui.Rect{X: cx, Y: h - 58, W: cw, H: 38}

@@ -44,7 +44,11 @@ type ImageCache struct {
 func NewImageCache(onReady func(url string, data []byte)) *ImageCache {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
-		base = os.TempDir()
+		if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+			base = cacheDir
+		} else {
+			base = os.TempDir()
+		}
 	}
 	dir := filepath.Join(base, "WatchIt", "cache", "images")
 	_ = os.MkdirAll(dir, 0o755)

@@ -1,5 +1,9 @@
 # Binaries and build artifacts
 watchit.exe
+watchit.exe~
 *.exe
+*.dmg
+*.app/
+dist/
 *.log
 *.tmp

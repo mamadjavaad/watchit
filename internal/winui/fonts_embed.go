@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package winui
 
@@ -18,7 +18,11 @@ func preparePersianFonts() []string {
 	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
-		base = os.TempDir()
+		if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+			base = cacheDir
+		} else {
+			base = os.TempDir()
+		}
 	}
 	fontDir := filepath.Join(base, "WatchIt", "fonts")
 	if err := os.MkdirAll(fontDir, 0o755); err != nil {

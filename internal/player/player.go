@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package player
 
@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"watchit/internal/scraper"
 )
@@ -695,7 +694,7 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	}
 
 	cmd := exec.CommandContext(ctx, p.ffmpegPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideCmdWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		if wo != nil {

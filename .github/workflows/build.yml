@@ -1,0 +1,146 @@
+name: Build WatchIt (macOS & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Vet & test shared Go packages
+        run: |
+          go vet ./...
+          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+
+      - name: Create .app bundle structure & Info.plist
+        run: |
+          mkdir -p dist/WatchIt.app/Contents/MacOS
+          mkdir -p dist/WatchIt.app/Contents/Resources
+          cat <<'EOF' > dist/WatchIt.app/Contents/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleExecutable</key>
+            <string>watchit</string>
+            <key>CFBundleIconFile</key>
+            <string>WatchIt</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.watchit.cinema</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>WatchIt</string>
+            <key>CFBundleDisplayName</key>
+            <string>WatchIt Cinema</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsArbitraryLoads</key>
+              <true/>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Generate WatchIt.icns icon
+        run: |
+          go run ./tools/genicon
+          mkdir -p build_icon.iconset
+          sips -z 16 16     assets/watchit.png --out build_icon.iconset/icon_16x16.png
+          sips -z 32 32     assets/watchit.png --out build_icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/watchit.png --out build_icon.iconset/icon_32x32.png
+          sips -z 64 64     assets/watchit.png --out build_icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/watchit.png --out build_icon.iconset/icon_128x128.png
+          sips -z 256 256   assets/watchit.png --out build_icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/watchit.png --out build_icon.iconset/icon_256x256.png
+          sips -z 512 512   assets/watchit.png --out build_icon.iconset/icon_256x256@2x.png
+          sips -z 512 512   assets/watchit.png --out build_icon.iconset/icon_512x512.png
+          iconutil -c icns build_icon.iconset -o dist/WatchIt.app/Contents/Resources/WatchIt.icns
+          rm -rf build_icon.iconset assets
+
+      - name: Build WatchIt (darwin/arm64)
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          go build -ldflags="-s -w" -o dist/WatchIt.app/Contents/MacOS/watchit ./cmd/watchit
+          chmod +x dist/WatchIt.app/Contents/MacOS/watchit
+          file dist/WatchIt.app/Contents/MacOS/watchit
+
+      - name: Bundle static Apple Silicon ffmpeg & ffprobe
+        run: |
+          curl -fSL --retry 3 -o ffmpeg.zip  "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
+          curl -fSL --retry 3 -o ffprobe.zip "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip"
+          unzip -o -j ffmpeg.zip  ffmpeg  -d dist/WatchIt.app/Contents/MacOS/
+          unzip -o -j ffprobe.zip ffprobe -d dist/WatchIt.app/Contents/MacOS/
+          chmod +x dist/WatchIt.app/Contents/MacOS/ffmpeg dist/WatchIt.app/Contents/MacOS/ffprobe
+          file dist/WatchIt.app/Contents/MacOS/ffmpeg dist/WatchIt.app/Contents/MacOS/ffprobe
+          rm -f ffmpeg.zip ffprobe.zip
+
+      - name: Ad-hoc codesign & package DMG
+        run: |
+          codesign --force --deep --sign - dist/WatchIt.app
+          mkdir -p dist/dmg_root
+          cp -R dist/WatchIt.app dist/dmg_root/
+          ln -s /Applications dist/dmg_root/Applications
+          hdiutil create -volname "WatchIt Cinema" -srcfolder dist/dmg_root -ov -format UDZO dist/WatchIt-macOS-arm64.dmg
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchIt-macOS-arm64
+          path: dist/WatchIt-macOS-arm64.dmg
+
+  build-windows-amd64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Vet & test shared Go packages
+        run: |
+          go vet ./...
+          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+
+      - name: Build WatchIt (windows/amd64)
+        env:
+          CGO_ENABLED: "1"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -ldflags="-H=windowsgui -s -w" -o dist/watchit.exe ./cmd/watchit
+
+      - name: Upload Windows binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchIt-Windows-amd64
+          path: dist/watchit.exe

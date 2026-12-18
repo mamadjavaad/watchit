@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
@@ -193,6 +193,32 @@ func hasMeta(s string) bool {
 	return false
 }
 
+func layoutPadX(w float32) float32 {
+	switch {
+	case w >= 1100:
+		return 44
+	case w >= 760:
+		return 28
+	case w >= 540:
+		return 18
+	default:
+		return 14
+	}
+}
+
+func cardMetrics(w float32) (cardW, cardH, cardGap, rowH float32) {
+	switch {
+	case w >= 1000:
+		cardW, cardH, cardGap = 166, 246, 14
+	case w >= 680:
+		cardW, cardH, cardGap = 148, 220, 12
+	default:
+		cardW, cardH, cardGap = 128, 190, 10
+	}
+	rowH = 48 + cardH + 92
+	return
+}
+
 func lerpColor(a, b winui.Color, t float32) winui.Color {
 	return winui.Color{
 		R: a.R + (b.R-a.R)*t,
@@ -361,6 +387,10 @@ func drawBadge(x, y float32, text string, bgCol, textCol winui.Color, fontSize f
 }
 
 func (a *App) drawCachedImage(rawURL string, r winui.Rect, radius float32, cover bool, opacity float32) {
+	a.drawCachedImageAligned(rawURL, r, radius, cover, 0.5, opacity)
+}
+
+func (a *App) drawCachedImageAligned(rawURL string, r winui.Rect, radius float32, cover bool, alignY, opacity float32) {
 	if rawURL == "" {
 		winui.FillRoundedRect(r, radius, winui.RGBA(24, 24, 26, 0.96))
 		return
@@ -373,7 +403,7 @@ func (a *App) drawCachedImage(rawURL string, r winui.Rect, radius float32, cover
 		}
 	}
 	if winui.HasImage(id) {
-		winui.DrawImage(id, r, radius, cover, opacity)
+		winui.DrawImageAligned(id, r, radius, cover, alignY, opacity)
 		return
 	}
 	winui.FillLinearGradRect(

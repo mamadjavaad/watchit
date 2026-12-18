@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package app
 
@@ -29,21 +29,80 @@ func (a *App) renderPlayer() {
 	glowCol := winui.Color{R: snap.GlowR, G: snap.GlowG, B: snap.GlowB, A: 1.0}
 	a.drawScaledGlow(w*0.5, h*0.5, w*0.56, h*0.56, glowCol, 0.14)
 
-	winui.DrawVideoFrame(winui.Rect{X: 0, Y: 0, W: w, H: h})
+	if !a.quickPlayLoading && a.quickPlayErr == "" {
+		winui.DrawVideoFrame(winui.Rect{X: 0, Y: 0, W: w, H: h})
+	}
 
-	if snap.State == player.StateLoading {
+	if a.quickPlayLoading {
+		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 124, Y: h*0.5 - 52, W: 248, H: 104}, 16, winui.RGBA(18, 18, 20, 0.90))
+		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 124, Y: h*0.5 - 52, W: 248, H: 104}, 16, 1.0, ColBorderHi)
+		winui.DrawSpinner(w*0.5, h*0.5-12, 19, 3.0, a.spinAngle, accent)
+		winui.DrawText("در حال دریافت لینک پخش...", winui.Rect{X: w*0.5 - 114, Y: h*0.5 + 16, W: 228, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
+	} else if a.quickPlayErr != "" {
+		errW := float32(520)
+		if w-32 < errW {
+			errW = w - 32
+		}
+		errBox := winui.Rect{X: (w - errW) * 0.5, Y: h*0.5 - 98, W: errW, H: 196}
+		a.drawGlassPanel(errBox, 16, 0.35, ColCrimson)
+		winui.DrawText("خطا در دریافت لینک پخش", winui.Rect{X: errBox.X + 24, Y: errBox.Y + 22, W: errBox.W - 48, H: 26}, 17, 700, ColCrimson, winui.AlignCenter, winui.VAlignCenter, false, true)
+		winui.DrawText(a.quickPlayErr, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, winui.VAlignCenter, true, true)
+
+		btnW := (errW - 60) * 0.5
+		if btnW > 156 {
+			btnW = 156
+		}
+		totalBtnW := btnW*2 + 16
+		bx := errBox.X + (errW-totalBtnW)*0.5
+		retryR := winui.Rect{X: bx, Y: errBox.Y + 136, W: btnW, H: 38}
+		detR := winui.Rect{X: bx + btnW + 16, Y: errBox.Y + 136, W: btnW, H: 38}
+		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13, a.getHover("pl:qpretry"), true, accent)
+		a.drawPillButton(detR, "صفحه جزئیات", -1, 13, a.getHover("pl:qpdet"), false, accent)
+		qpURL := a.quickPlayURL
+		qpTitle := a.playPrefixTitle
+		a.registerHit("pl:qpretry", retryR, true, func(_, _ float32) {
+			a.quickPlayFromURL(qpURL, qpTitle)
+		})
+		a.registerHit("pl:qpdet", detR, true, func(_, _ float32) {
+			a.quickPlayGen++
+			a.quickPlayLoading = false
+			a.quickPlayErr = ""
+			a.quickPlayURL = ""
+			a.player.Stop()
+			if len(a.history) > 0 {
+				prev := a.history[len(a.history)-1]
+				a.history = a.history[:len(a.history)-1]
+				a.view = prev.view
+				a.scrollY = prev.scrollY
+				a.targetScrollY = prev.scrollY
+			} else {
+				a.view = ViewHome
+			}
+			a.openDetail(qpURL)
+		})
+	} else if snap.State == player.StateLoading {
 		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, winui.RGBA(18, 18, 20, 0.90))
 		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, 1.0, ColBorderHi)
 		winui.DrawSpinner(w*0.5, h*0.5-12, 19, 3.0, a.spinAngle, accent)
 		winui.DrawText("در حال بافرینگ...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 	} else if snap.State == player.StateError {
-		errBox := winui.Rect{X: w*0.5 - 260, Y: h*0.5 - 98, W: 520, H: 196}
+		errW := float32(520)
+		if w-32 < errW {
+			errW = w - 32
+		}
+		errBox := winui.Rect{X: (w - errW) * 0.5, Y: h*0.5 - 98, W: errW, H: 196}
 		a.drawGlassPanel(errBox, 16, 0.35, ColCrimson)
 		winui.DrawText("خطا در پخش ویدیو", winui.Rect{X: errBox.X + 24, Y: errBox.Y + 22, W: errBox.W - 48, H: 26}, 17, 700, ColCrimson, winui.AlignCenter, winui.VAlignCenter, false, true)
 		winui.DrawText(snap.ErrorMsg, winui.Rect{X: errBox.X + 24, Y: errBox.Y + 56, W: errBox.W - 48, H: 66}, 12.5, 400, ColText, winui.AlignCenter, winui.VAlignCenter, true, true)
 
-		retryR := winui.Rect{X: errBox.X + 94, Y: errBox.Y + 136, W: 152, H: 38}
-		copyR := winui.Rect{X: errBox.X + 266, Y: errBox.Y + 136, W: 160, H: 38}
+		btnW := (errW - 60) * 0.5
+		if btnW > 156 {
+			btnW = 156
+		}
+		totalBtnW := btnW*2 + 16
+		bx := errBox.X + (errW-totalBtnW)*0.5
+		retryR := winui.Rect{X: bx, Y: errBox.Y + 136, W: btnW, H: 38}
+		copyR := winui.Rect{X: bx + btnW + 16, Y: errBox.Y + 136, W: btnW, H: 38}
 		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13, a.getHover("pl:retry"), true, accent)
 		a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 13, a.getHover("pl:copy"), false, accent)
 		a.registerHit("pl:retry", retryR, true, func(_, _ float32) {
@@ -74,7 +133,11 @@ func (a *App) renderPlayer() {
 	winui.FillLinearGradRect(winui.Rect{X: 0, Y: 0, W: w, H: 80}, 0, true,
 		winui.RGBA(0, 0, 0, 0.72), winui.RGBA(0, 0, 0, 0.0))
 
-	winui.DrawText(snap.Title, winui.Rect{X: 28, Y: 16, W: w - 110, H: 36},
+	titleStr := snap.Title
+	if titleStr == "" {
+		titleStr = a.playPrefixTitle
+	}
+	winui.DrawText(titleStr, winui.Rect{X: 28, Y: 16, W: w - 110, H: 36},
 		15, 600, winui.RGBA(255, 255, 255, 0.88), winui.AlignLeading, winui.VAlignCenter, false, true)
 
 	closeR := winui.Rect{X: w - 62, Y: 16, W: 40, H: 40}
@@ -172,40 +235,56 @@ func (a *App) renderPlayer() {
 		a.player.ToggleMute()
 	})
 	cx += 44
-
-	volTrackW := float32(84)
-	volBar := winui.Rect{X: cx, Y: cy + 8, W: volTrackW, H: 22}
-	a.volBarRect = volBar
-	volHov := a.getHover("pl:vol")
-	if a.draggingVol {
-		volHov = 1
+	if w >= 680 {
+		volTrackW := float32(84)
+		volBar := winui.Rect{X: cx, Y: cy + 8, W: volTrackW, H: 22}
+		a.volBarRect = volBar
+		volHov := a.getHover("pl:vol")
+		if a.draggingVol {
+			volHov = 1
+		}
+		vy := volBar.Y + 9.5
+		winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW, H: 3}, 1.5, winui.RGBA(255, 255, 255, 0.28))
+		volFrac := snap.Volume
+		if snap.Muted {
+			volFrac = 0
+		}
+		winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW * volFrac, H: 3}, 1.5, white)
+		winui.FillCircle(volBar.X+volTrackW*volFrac, vy+1.5, 4.5+1.5*volHov, white)
+		a.registerHit("pl:vol", volBar, true, func(px, _ float32) {
+			a.draggingVol = true
+			a.player.SetVolume((px - volBar.X) / volBar.W)
+		})
+		cx += volTrackW + 20
+	} else {
+		a.volBarRect = winui.Rect{}
 	}
-	vy := volBar.Y + 9.5
-	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW, H: 3}, 1.5, winui.RGBA(255, 255, 255, 0.28))
-	volFrac := snap.Volume
-	if snap.Muted {
-		volFrac = 0
-	}
-	winui.FillRoundedRect(winui.Rect{X: volBar.X, Y: vy, W: volTrackW * volFrac, H: 3}, 1.5, white)
-	winui.FillCircle(volBar.X+volTrackW*volFrac, vy+1.5, 4.5+1.5*volHov, white)
-	a.registerHit("pl:vol", volBar, true, func(px, _ float32) {
-		a.draggingVol = true
-		a.player.SetVolume((px - volBar.X) / volBar.W)
-	})
-	cx += volTrackW + 20
 
-	// Compact Prev / Next episode pills when watching a series
+	// Bottom-Right Icon layout positions (needed to guard episode pill room)
+	rightGap := float32(18)
+	if w < 640 {
+		rightGap = 10
+	}
+	fsBtn := winui.Rect{X: w - 24 - 38, Y: cy, W: 38, H: 38}
+	trkBtn := winui.Rect{X: fsBtn.X - rightGap - 38, Y: cy, W: 38, H: 38}
+	qualBtn := winui.Rect{X: trkBtn.X - rightGap - 38, Y: cy, W: 38, H: 38}
+
+	// Compact Prev / Next episode pills when watching a series (only when room exists)
 	if len(a.playlist) > 1 {
-		if a.playlistIdx > 0 {
-			prevEp := winui.Rect{X: cx, Y: cy + 4, W: 94, H: 30}
+		epW := float32(94)
+		if w < 860 {
+			epW = 82
+		}
+		if a.playlistIdx > 0 && cx+epW <= qualBtn.X-12 {
+			prevEp := winui.Rect{X: cx, Y: cy + 4, W: epW, H: 30}
 			a.drawPillButton(prevEp, "قسمت قبل", -1, 12, a.getHover("pl:prevep"), false, accent)
 			a.registerHit("pl:prevep", prevEp, true, func(_, _ float32) {
 				a.startPlayback(a.playlist, a.playlistIdx-1, "")
 			})
-			cx += 102
+			cx += epW + 8
 		}
-		if a.playlistIdx+1 < len(a.playlist) {
-			nextEp := winui.Rect{X: cx, Y: cy + 4, W: 94, H: 30}
+		if a.playlistIdx+1 < len(a.playlist) && cx+epW <= qualBtn.X-12 {
+			nextEp := winui.Rect{X: cx, Y: cy + 4, W: epW, H: 30}
 			a.drawPillButton(nextEp, "قسمت بعد", -1, 12, a.getHover("pl:nextep"), false, accent)
 			a.registerHit("pl:nextep", nextEp, true, func(_, _ float32) {
 				a.startPlayback(a.playlist, a.playlistIdx+1, "")
@@ -213,8 +292,7 @@ func (a *App) renderPlayer() {
 		}
 	}
 
-	// Bottom-Right Icons: Quality gear icon + Tracks/Speed speech-box icon + 4-corner Fullscreen icon
-	fsBtn := winui.Rect{X: w - 24 - 38, Y: cy, W: 38, H: 38}
+	// Draw Bottom-Right Icons
 	fsIcon := winui.IconFullscreen
 	if winui.IsFullscreen() {
 		fsIcon = winui.IconExitFullscreen
@@ -224,7 +302,6 @@ func (a *App) renderPlayer() {
 		winui.ToggleFullscreen()
 	})
 
-	trkBtn := winui.Rect{X: fsBtn.X - 18 - 38, Y: cy, W: 38, H: 38}
 	trkCol := white
 	if a.trackMenuOpen {
 		trkCol = accent
@@ -235,7 +312,6 @@ func (a *App) renderPlayer() {
 		a.trackMenuOpen = !a.trackMenuOpen
 	})
 
-	qualBtn := winui.Rect{X: trkBtn.X - 18 - 38, Y: cy, W: 38, H: 38}
 	qualCol := white
 	if a.qualityMenuOpen {
 		qualCol = accent
@@ -257,7 +333,9 @@ func (a *App) renderPlayer() {
 
 func (a *App) renderSubtitleOverlay(text string, w, h float32, showOSD bool) {
 	fontSize := float32(22)
-	if winui.IsFullscreen() || w >= 1600 {
+	if w < 700 {
+		fontSize = 18
+	} else if winui.IsFullscreen() || w >= 1600 {
 		fontSize = 26
 	}
 	maxTextW := w - 120
@@ -329,6 +407,9 @@ func formatTrackLabel(trk player.Track, prefix string, idx int) string {
 func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
 	accent := a.theme.Preset.Accent
 	popW := float32(280)
+	if float32(a.width)-32 < popW {
+		popW = float32(a.width) - 32
+	}
 	speeds := []float64{0.75, 1.0, 1.25, 1.5, 2.0}
 
 	subList := snap.SubTracks
@@ -351,8 +432,11 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 
 	popH := float32(36) + float32(subRows)*32 + float32(44) + float32(audioRows)*32 + float32(68)
 	popX := rightEdgeX - popW
-	if popX < 24 {
-		popX = 24
+	if popX+popW > float32(a.width)-16 {
+		popX = float32(a.width) - 16 - popW
+	}
+	if popX < 16 {
+		popX = 16
 	}
 	popY := bottomY - popH
 	if popY < 16 {
@@ -485,14 +569,24 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 func (a *App) renderQualityPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
 	accent := a.theme.Preset.Accent
 	popW := float32(296)
+	if float32(a.width)-32 < popW {
+		popW = float32(a.width) - 32
+	}
+
+	maxRows := int((bottomY - 76) / 36)
+	if maxRows < 3 {
+		maxRows = 3
+	} else if maxRows > 10 {
+		maxRows = 10
+	}
 
 	opts := a.qualityOptions
 	startIdx := 0
 	endIdx := len(opts)
-	if len(opts) > 10 {
-		endIdx = 10
-		if a.qualityIdx >= 10 {
-			startIdx = a.qualityIdx - 9
+	if len(opts) > maxRows {
+		endIdx = maxRows
+		if a.qualityIdx >= maxRows {
+			startIdx = a.qualityIdx - maxRows + 1
 			endIdx = a.qualityIdx + 1
 		}
 	}
@@ -504,8 +598,11 @@ func (a *App) renderQualityPopover(rightEdgeX, bottomY float32, snap player.Snap
 		popH += 26
 	}
 	popX := rightEdgeX - popW
-	if popX < 24 {
-		popX = 24
+	if popX+popW > float32(a.width)-16 {
+		popX = float32(a.width) - 16 - popW
+	}
+	if popX < 16 {
+		popX = 16
 	}
 	popY := bottomY - popH
 	if popY < 16 {
