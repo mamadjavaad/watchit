@@ -26,6 +26,9 @@ func Default() Settings {
 }
 
 func settingsFilePath() string {
+	if dir := os.Getenv("WATCHIT_DATA_DIR"); dir != "" {
+		return filepath.Join(dir, "settings.json")
+	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {

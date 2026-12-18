@@ -3,7 +3,14 @@ watchit.exe
 watchit.exe~
 *.exe
 *.dmg
+*.apk
 *.app/
 dist/
 *.log
 *.tmp
+android/.gradle/
+android/app/build/
+android/app/libs/*.aar
+android/app/src/main/res/font/*.ttf
+android/app/src/main/res/drawable/ic_launcher_watchit.png
+android/*.keystore

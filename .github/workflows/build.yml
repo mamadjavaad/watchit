@@ -1,4 +1,4 @@
-name: Build WatchIt (macOS & Windows)
+name: Build WatchIt (macOS, Windows & Android)
 
 on:
   workflow_dispatch:
@@ -6,6 +6,79 @@ on:
     branches: [main, master]
 
 jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Vet & test shared Go + mobilecore packages
+        run: |
+          go vet ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/cache/... ./mobilecore/...
+          go test -count=1 ./mobilecore/... ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+
+      - name: Build watchitcore.aar with gomobile
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n1)}"
+          echo "Using ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          go get golang.org/x/mobile/bind
+          gomobile init
+          mkdir -p android/app/libs
+          gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -o android/app/libs/watchitcore.aar ./mobilecore
+
+      - name: Prepare Android fonts & app icon resources
+        run: |
+          mkdir -p android/app/src/main/res/font
+          cp internal/winui/fonts/Vazirmatn-Regular.ttf  android/app/src/main/res/font/vazirmatn_regular.ttf
+          cp internal/winui/fonts/Vazirmatn-Medium.ttf   android/app/src/main/res/font/vazirmatn_medium.ttf
+          cp internal/winui/fonts/Vazirmatn-SemiBold.ttf android/app/src/main/res/font/vazirmatn_semibold.ttf
+          cp internal/winui/fonts/Vazirmatn-Bold.ttf     android/app/src/main/res/font/vazirmatn_bold.ttf
+          cp internal/winui/fonts/Audiowide-Regular.ttf  android/app/src/main/res/font/audiowide_regular.ttf
+
+          mkdir -p android/app/src/main/res/drawable
+          go run ./tools/genicon
+          cp assets/watchit.png android/app/src/main/res/drawable/ic_launcher_watchit.png
+          rm -rf assets
+
+      - name: Build signed release APK
+        run: |
+          keytool -genkeypair -v -keystore android/watchit-release.keystore -storetype PKCS12 \
+            -alias watchit -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass watchit123 -keypass watchit123 \
+            -dname "CN=WatchIt Cinema,O=WatchIt,C=US"
+          export WATCHIT_KEYSTORE="$(pwd)/android/watchit-release.keystore"
+          export WATCHIT_STORE_PASS="watchit123"
+          export WATCHIT_KEY_ALIAS="watchit"
+          export WATCHIT_KEY_PASS="watchit123"
+          gradle -p android assembleRelease --no-daemon
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/WatchIt-Android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchIt-Android
+          path: dist/WatchIt-Android.apk
+
   build-macos-arm64:
     runs-on: macos-latest
     steps:

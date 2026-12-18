@@ -1,0 +1,955 @@
+package com.watchit.cinema
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+data class ExoPlayerLaunch(
+    val title: String,
+    val pageUrl: String,
+    val imageUrl: String,
+    val posterUrl: String,
+    val isSeries: Boolean,
+    val seasonTitle: String,
+    val playlist: List<DownloadItem>,
+    val playlistIdx: Int,
+    val startPositionSec: Double,
+    val options: List<QualityOption>,
+    val activeOptIdx: Int,
+)
+
+private data class TrackOption(
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val label: String,
+    val language: String,
+    val selected: Boolean,
+)
+
+@OptIn(UnstableApi::class)
+@Composable
+fun PlayerScreen(
+    launch: ExoPlayerLaunch,
+    quickPlayLoading: Boolean,
+    quickPlayError: String?,
+    theme: ThemeState,
+    onRetryQuickPlay: () -> Unit,
+    onOpenDetailFromError: (String) -> Unit,
+    onHistorySync: (HistoryEntry) -> Unit,
+    onCopy: (String, String) -> Unit,
+    onToast: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val preset = theme.preset
+    val scope = rememberCoroutineScope()
+
+    var playlist by remember(launch) { mutableStateOf(launch.playlist) }
+    var playlistIdx by remember(launch) { mutableIntStateOf(launch.playlistIdx) }
+    var qualityOptions by remember(launch) { mutableStateOf(launch.options) }
+    var activeQualityIdx by remember(launch) { mutableIntStateOf(launch.activeOptIdx) }
+    var metaImageUrl by remember(launch) { mutableStateOf(launch.imageUrl) }
+    var metaPosterUrl by remember(launch) { mutableStateOf(launch.posterUrl) }
+    var metaSeasonTitle by remember(launch) { mutableStateOf(launch.seasonTitle) }
+
+    val currentItem = playlist.getOrNull(playlistIdx)
+
+    var showOsd by remember { mutableStateOf(true) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var showTrackDialog by remember { mutableStateOf(false) }
+    var isLandscape by remember { mutableStateOf(true) }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var playbackError by remember { mutableStateOf<String?>(null) }
+    var positionSec by remember { mutableDoubleStateOf(launch.startPositionSec) }
+    var durationSec by remember { mutableDoubleStateOf(0.0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var speed by remember { mutableFloatStateOf(1.0f) }
+
+    var subTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
+    var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
+    var autoPickedPersianSub by remember { mutableStateOf(false) }
+
+    // Set landscape + immersive bars when player opens, restore on exit
+    DisposableEffect(Unit) {
+        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val window = activity?.window
+        if (window != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.let {
+                    it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    )
+            }
+        }
+        onDispose {
+            activity?.requestedOrientation = prevOrientation
+            if (window != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.insetsController?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                } else {
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isLandscape) {
+        activity?.requestedOrientation = if (isLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    val trackSelector = remember {
+        DefaultTrackSelector(context).apply {
+            setParameters(buildUponParameters().setPreferredTextLanguage("fa"))
+        }
+    }
+
+    val exoPlayer = remember {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(WatchItCore.userAgent())
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(25_000)
+        ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
+    }
+
+    fun persistProgress(posOverride: Double? = null) {
+        val item = playlist.getOrNull(playlistIdx) ?: return
+        if (item.url.isBlank()) return
+        val dur = if (exoPlayer.duration > 0 && exoPlayer.duration != C.TIME_UNSET) {
+            exoPlayer.duration / 1000.0
+        } else durationSec
+        val pos = posOverride ?: if (exoPlayer.currentPosition >= 0 && !isBuffering) {
+            exoPlayer.currentPosition / 1000.0
+        } else positionSec
+        if (pos <= 0.5 && dur <= 0.0) return
+
+        val key = launch.pageUrl.ifBlank { item.url }
+        val entry = HistoryEntry(
+            key = key,
+            pageUrl = launch.pageUrl,
+            title = launch.title.ifBlank { item.label },
+            imageUrl = metaImageUrl,
+            posterUrl = metaPosterUrl,
+            isSeries = launch.isSeries,
+            seasonTitle = metaSeasonTitle,
+            episodeLabel = if (launch.isSeries || !item.label.equals(launch.title, ignoreCase = true)) item.label else "",
+            quality = item.quality,
+            audioKind = item.audioKind,
+            streamUrl = item.url,
+            position = pos.coerceAtLeast(0.0),
+            duration = dur.coerceAtLeast(0.0),
+            updatedAt = System.currentTimeMillis() / 1000L,
+        )
+        onHistorySync(entry)
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    playbackError = null
+                    if (exoPlayer.duration > 0 && exoPlayer.duration != C.TIME_UNSET) {
+                        durationSec = exoPlayer.duration / 1000.0
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing && !isBuffering) persistProgress()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                playbackError = error.localizedMessage ?: "خطا در پخش ویدیو (ممکن است فیلترشکن روشن باشد)"
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val subs = mutableListOf<TrackOption>()
+                val auds = mutableListOf<TrackOption>()
+                for (group in tracks.groups) {
+                    for (i in 0 until group.length) {
+                        val fmt = group.getTrackFormat(i)
+                        val lang = fmt.language.orEmpty()
+                        val lbl = buildString {
+                            val t = fmt.label.orEmpty().trim()
+                            when {
+                                t.isNotEmpty() && lang.isNotEmpty() -> append("$t ($lang)")
+                                t.isNotEmpty() -> append(t)
+                                lang.isNotEmpty() -> append(lang.uppercase())
+                                else -> append(if (group.type == C.TRACK_TYPE_TEXT) "زیرنویس ${subs.size + 1}" else "صدا ${auds.size + 1}")
+                            }
+                        }
+                        val opt = TrackOption(group, i, lbl, lang, group.isTrackSelected(i))
+                        if (group.type == C.TRACK_TYPE_TEXT) subs.add(opt)
+                        else if (group.type == C.TRACK_TYPE_AUDIO) auds.add(opt)
+                    }
+                }
+                subTracks = subs
+                audioTracks = auds
+
+                if (!autoPickedPersianSub && subs.isNotEmpty()) {
+                    autoPickedPersianSub = true
+                    val fa = subs.firstOrNull {
+                        val l = it.language.lowercase()
+                        l == "fa" || l == "fas" || l == "per" ||
+                            it.label.lowercase().contains("persian") || it.label.contains("فارسی")
+                    } ?: subs.first()
+                    if (!fa.selected) {
+                        trackSelector.setParameters(
+                            trackSelector.buildUponParameters()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(fa.group.mediaTrackGroup, fa.trackIndex))
+                        )
+                    }
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            persistProgress()
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    // Load active stream + hydrate quality options
+    LaunchedEffect(currentItem?.url, quickPlayLoading) {
+        val item = currentItem ?: return@LaunchedEffect
+        if (quickPlayLoading || item.url.isBlank()) return@LaunchedEffect
+
+        playbackError = null
+        isBuffering = true
+        autoPickedPersianSub = false
+        val startMs = if (item.url == launch.playlist.getOrNull(launch.playlistIdx)?.url && launch.startPositionSec > 1.0) {
+            (launch.startPositionSec * 1000.0).toLong()
+        } else 0L
+
+        exoPlayer.setMediaItem(MediaItem.fromUri(item.url), startMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+
+        if (launch.pageUrl.isNotBlank()) {
+            try {
+                val res = WatchItCore.getQualityOptions(
+                    pageUrl = launch.pageUrl,
+                    streamUrl = item.url,
+                    epLabel = item.label,
+                    quality = item.quality,
+                    audioKind = item.audioKind,
+                )
+                if (res.options.isNotEmpty()) {
+                    qualityOptions = res.options
+                    activeQualityIdx = res.activeIdx.coerceIn(0, res.options.lastIndex)
+                    val opt = qualityOptions[activeQualityIdx]
+                    if (opt.playlist.isNotEmpty()) {
+                        playlist = opt.playlist
+                        playlistIdx = opt.playlistIdx.coerceIn(0, opt.playlist.lastIndex)
+                    }
+                }
+                if (metaImageUrl.isBlank()) {
+                    val d = WatchItCore.fetchDetail(launch.pageUrl)
+                    metaImageUrl = d.bannerUrl.ifBlank { d.posterUrl }
+                    metaPosterUrl = d.posterUrl
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // Periodic progress & position polling
+    LaunchedEffect(exoPlayer) {
+        var saveTick = 0
+        while (true) {
+            delay(500)
+            if (!isScrubbing && exoPlayer.currentPosition >= 0) {
+                positionSec = exoPlayer.currentPosition / 1000.0
+            }
+            if (exoPlayer.duration > 0 && exoPlayer.duration != C.TIME_UNSET) {
+                durationSec = exoPlayer.duration / 1000.0
+            }
+            saveTick++
+            if (saveTick >= 8) {
+                saveTick = 0
+                if (isPlaying) persistProgress()
+            }
+        }
+    }
+
+    // Auto-hide OSD while playing
+    LaunchedEffect(showOsd, isPlaying, showQualityDialog, showTrackDialog) {
+        if (showOsd && isPlaying && !showQualityDialog && !showTrackDialog) {
+            delay(3800)
+            showOsd = false
+        }
+    }
+
+    val topTitle = buildString {
+        append(launch.title)
+        val epLbl = currentItem?.label.orEmpty()
+        if (epLbl.isNotBlank() && !epLbl.equals(launch.title, ignoreCase = true)) {
+            if (isNotEmpty()) append(" — ")
+            append(epLbl)
+        }
+        val q = currentItem?.quality.orEmpty()
+        if (q.isNotBlank() && !contains(q)) append("  [$q]")
+    }
+
+    // Player controls intentionally use LTR layout (timeline left-to-right, matching desktop player)
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { showOsd = !showOsd },
+                        onDoubleTap = { offset ->
+                            val deltaMs = if (offset.x < size.width * 0.5f) -10_000L else 10_000L
+                            val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            persistProgress(target / 1000.0)
+                            showOsd = true
+                        },
+                    )
+                },
+        ) {
+            if (!quickPlayLoading && quickPlayError == null) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            player = exoPlayer
+                            subtitleView?.apply {
+                                val tf = ResourcesCompat.getFont(ctx, R.font.vazirmatn_semibold)
+                                setStyle(
+                                    CaptionStyleCompat(
+                                        AndroidColor.WHITE,
+                                        AndroidColor.argb(184, 0, 0, 0),
+                                        AndroidColor.TRANSPARENT,
+                                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                        AndroidColor.BLACK,
+                                        tf,
+                                    )
+                                )
+                                setApplyEmbeddedStyles(false)
+                                setApplyEmbeddedFontSizes(false)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (quickPlayLoading || (isBuffering && playbackError == null && quickPlayError == null)) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xE6121214),
+                    border = BorderStroke(1.dp, ColBorderHi),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator(color = preset.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (quickPlayLoading) "در حال دریافت لینک پخش..." else "در حال بافرینگ...",
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+
+            val errText = quickPlayError ?: playbackError
+            if (errText != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ColDrawer,
+                    border = BorderStroke(1.dp, ColCrimson.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (quickPlayError != null) "خطا در دریافت لینک پخش" else "خطا در پخش ویدیو",
+                            color = ColCrimson,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = errText,
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AccentPillButton(
+                                label = "تلاش مجدد",
+                                icon = Icons.Rounded.Refresh,
+                                primary = true,
+                                preset = preset,
+                                onClick = {
+                                    if (quickPlayError != null) {
+                                        onRetryQuickPlay()
+                                    } else {
+                                        playbackError = null
+                                        exoPlayer.prepare()
+                                        exoPlayer.playWhenReady = true
+                                    }
+                                },
+                            )
+                            if (quickPlayError != null && launch.pageUrl.isNotBlank()) {
+                                AccentPillButton(
+                                    label = "صفحه جزئیات",
+                                    icon = null,
+                                    primary = false,
+                                    preset = preset,
+                                    onClick = { onOpenDetailFromError(launch.pageUrl) },
+                                )
+                            } else if (currentItem?.url?.isNotBlank() == true) {
+                                AccentPillButton(
+                                    label = "کپی لینک",
+                                    icon = Icons.Rounded.ContentCopy,
+                                    primary = false,
+                                    preset = preset,
+                                    onClick = { onCopy(currentItem.url, "لینک پخش کپی شد!") },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // OSD Overlay
+            AnimatedVisibility(
+                visible = showOsd || !isPlaying,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Top bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent)))
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = topTitle,
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                persistProgress()
+                                onClose()
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                    }
+
+                    // Bottom scrubber & control bar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE0000000))))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            val tStr = if (durationSec > 0) "${formatDuration(positionSec)} / ${formatDuration(durationSec)}"
+                            else formatDuration(positionSec)
+                            Text(tStr, color = Color(0xE6E6EBEF), fontSize = 12.sp)
+                        }
+
+                        val frac = if (isScrubbing) scrubFraction
+                        else if (durationSec > 0) (positionSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
+
+                        Slider(
+                            value = frac,
+                            onValueChange = {
+                                isScrubbing = true
+                                scrubFraction = it
+                                showOsd = true
+                            },
+                            onValueChangeFinished = {
+                                isScrubbing = false
+                                if (durationSec > 0) {
+                                    val targetMs = (scrubFraction * durationSec * 1000.0).toLong()
+                                    exoPlayer.seekTo(targetMs)
+                                    positionSec = targetMs / 1000.0
+                                    persistProgress(positionSec)
+                                }
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = preset.hover,
+                                activeTrackColor = preset.hover,
+                                inactiveTrackColor = Color(0x47FFFFFF),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    showOsd = true
+                                },
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "پخش / مکث",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val t = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(t)
+                                    persistProgress(t / 1000.0)
+                                    showOsd = true
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    val t = exoPlayer.currentPosition + 10_000L
+                                    exoPlayer.seekTo(t)
+                                    persistProgress(t / 1000.0)
+                                    showOsd = true
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+
+                            if (playlist.size > 1) {
+                                if (playlistIdx > 0) {
+                                    IconButton(
+                                        onClick = {
+                                            persistProgress()
+                                            playlistIdx -= 1
+                                            showOsd = true
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "قسمت قبل", tint = Color.White)
+                                    }
+                                }
+                                if (playlistIdx + 1 < playlist.size) {
+                                    IconButton(
+                                        onClick = {
+                                            persistProgress()
+                                            playlistIdx += 1
+                                            showOsd = true
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.SkipNext, contentDescription = "قسمت بعد", tint = Color.White)
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.weight(1f))
+
+                            IconButton(
+                                onClick = {
+                                    showTrackDialog = false
+                                    showQualityDialog = !showQualityDialog
+                                    showOsd = true
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.HighQuality,
+                                    contentDescription = "کیفیت",
+                                    tint = if (showQualityDialog) preset.hover else Color.White,
+                                    modifier = Modifier.size(23.dp),
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    showQualityDialog = false
+                                    showTrackDialog = !showTrackDialog
+                                    showOsd = true
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Subtitles,
+                                    contentDescription = "زیرنویس و صدا",
+                                    tint = if (showTrackDialog) preset.hover else Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+
+                            IconButton(onClick = { isLandscape = !isLandscape }) {
+                                Icon(
+                                    if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = "چرخش",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(23.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Quality Selector Overlay
+                    if (showQualityDialog) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0x88000000))
+                                .clickable { showQualityDialog = false },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = ColDrawer,
+                                border = BorderStroke(1.dp, ColBorderHi),
+                                modifier = Modifier
+                                    .width(300.dp)
+                                    .heightIn(max = 320.dp)
+                                    .clickable(enabled = false) {},
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(
+                                        text = "کیفیت پخش",
+                                        color = ColText,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    if (qualityOptions.isEmpty()) {
+                                        Text("تغییر کیفیت برای این مورد در دسترس نیست.", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 12.5.sp)
+                                    } else {
+                                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            itemsIndexed(qualityOptions) { idx, opt ->
+                                                val active = idx == activeQualityIdx
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(if (active) presetBrush(preset) else SolidColor(Color(0x14FFFFFF)))
+                                                        .clickable {
+                                                            showQualityDialog = false
+                                                            if (idx != activeQualityIdx) {
+                                                                val resumeMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                                                activeQualityIdx = idx
+                                                                if (opt.playlist.isNotEmpty()) {
+                                                                    playlist = opt.playlist
+                                                                    playlistIdx = opt.playlistIdx.coerceIn(0, opt.playlist.lastIndex)
+                                                                }
+                                                                exoPlayer.setMediaItem(MediaItem.fromUri(opt.item.url), resumeMs)
+                                                                exoPlayer.prepare()
+                                                                exoPlayer.playWhenReady = true
+                                                                persistProgress(resumeMs / 1000.0)
+                                                                onToast("تغییر کیفیت به ${opt.shortLabel}")
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (active) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = preset.onAccent, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(8.dp))
+                                                    }
+                                                    Text(opt.label, color = ColText, fontFamily = VazirmatnFontFamily, fontSize = 13.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Subtitle, Audio & Speed Overlay
+                    if (showTrackDialog) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0x88000000))
+                                .clickable { showTrackDialog = false },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = ColDrawer,
+                                border = BorderStroke(1.dp, ColBorderHi),
+                                modifier = Modifier
+                                    .width(320.dp)
+                                    .heightIn(max = 360.dp)
+                                    .clickable(enabled = false) {},
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    item {
+                                        Text("زیرنویس", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                    item {
+                                        val offSelected = subTracks.none { it.selected }
+                                        TrackRow(
+                                            label = "خاموش",
+                                            selected = offSelected,
+                                            accent = preset.hover,
+                                            onClick = {
+                                                trackSelector.setParameters(
+                                                    trackSelector.buildUponParameters()
+                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                                )
+                                                showTrackDialog = false
+                                            },
+                                        )
+                                    }
+                                    itemsIndexed(subTracks) { _, t ->
+                                        TrackRow(
+                                            label = t.label,
+                                            selected = t.selected,
+                                            accent = preset.hover,
+                                            onClick = {
+                                                trackSelector.setParameters(
+                                                    trackSelector.buildUponParameters()
+                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                        .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.trackIndex))
+                                                )
+                                                showTrackDialog = false
+                                            },
+                                        )
+                                    }
+
+                                    item {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("صدا", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                    itemsIndexed(audioTracks) { _, t ->
+                                        TrackRow(
+                                            label = t.label,
+                                            selected = t.selected,
+                                            accent = preset.hover,
+                                            onClick = {
+                                                trackSelector.setParameters(
+                                                    trackSelector.buildUponParameters()
+                                                        .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.trackIndex))
+                                                )
+                                                showTrackDialog = false
+                                            },
+                                        )
+                                    }
+
+                                    item {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("سرعت پخش", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                                                val active = kotlin.math.abs(speed - sp) < 0.02f
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(30.dp)
+                                                        .clip(RoundedCornerShape(15.dp))
+                                                        .background(if (active) presetBrush(preset) else SolidColor(Color(0x18FFFFFF)))
+                                                        .clickable {
+                                                            speed = sp
+                                                            exoPlayer.playbackParameters = PlaybackParameters(sp)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text("${sp}x", color = ColText, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) accent.copy(alpha = 0.20f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = label,
+            color = ColText,
+            fontFamily = VazirmatnFontFamily,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

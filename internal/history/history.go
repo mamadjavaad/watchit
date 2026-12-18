@@ -33,6 +33,9 @@ type Entry struct {
 var saveMu sync.Mutex
 
 func historyFilePath() string {
+	if dir := os.Getenv("WATCHIT_DATA_DIR"); dir != "" {
+		return filepath.Join(dir, "history.json")
+	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
