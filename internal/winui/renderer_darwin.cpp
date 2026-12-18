@@ -9,7 +9,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -124,6 +123,15 @@ static CTFontRef CreateUIFont(float fontSize, int weight, bool isRTL) {
     return CreateWatchItFont(@"Vazirmatn", fontSize, weight, @"Helvetica Neue");
 }
 
+static CGColorRef CreateSRGBColor(float r, float g, float b, float a) {
+    if (!g_colorSpace) {
+        g_colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!g_colorSpace) g_colorSpace = CGColorSpaceCreateDeviceRGB();
+    }
+    CGFloat comps[4] = {r, g, b, a};
+    return CGColorCreate(g_colorSpace, comps);
+}
+
 static NSAttributedString* BuildAttributedText(NSString* nsText, float fontSize, int weight,
                                                float r, float g, float b, float a,
                                                int align, int wrap, int autoRTL,
@@ -131,6 +139,9 @@ static NSAttributedString* BuildAttributedText(NSString* nsText, float fontSize,
     bool isRTL = HasRTLCharsNS(nsText);
     bool useRTL = (autoRTL != 0) && isRTL;
     CTFontRef font = CreateUIFont(fontSize, weight, isRTL);
+    if (!font) {
+        font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
+    }
     if (outFont) *outFont = font;
 
     CTWritingDirection dir = useRTL ? kCTWritingDirectionRightToLeft : kCTWritingDirectionLeftToRight;
@@ -161,10 +172,10 @@ static NSAttributedString* BuildAttributedText(NSString* nsText, float fontSize,
     };
     CTParagraphStyleRef pstyle = CTParagraphStyleCreate(settings, sizeof(settings) / sizeof(settings[0]));
 
-    NSColor* nsCol = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+    id cgCol = (__bridge_transfer id)CreateSRGBColor(r, g, b, a);
     NSDictionary* attrs = @{
         (__bridge NSString*)kCTFontAttributeName : (__bridge id)font,
-        (__bridge NSString*)kCTForegroundColorAttributeName : nsCol,
+        (__bridge NSString*)kCTForegroundColorAttributeName : cgCol,
         (__bridge NSString*)kCTParagraphStyleAttributeName : (__bridge_transfer id)pstyle,
     };
     return [[NSAttributedString alloc] initWithString:nsText attributes:attrs];
@@ -1078,7 +1089,7 @@ void wi_draw_text(const char* text_utf8, float x, float y, float w, float h,
             if (lineW > (double)w) {
                 NSDictionary* ellAttrs = @{
                     (__bridge NSString*)kCTFontAttributeName : (__bridge id)font,
-                    (__bridge NSString*)kCTForegroundColorAttributeName : [NSColor colorWithSRGBRed:r green:g blue:b alpha:a],
+                    (__bridge NSString*)kCTForegroundColorAttributeName : (__bridge_transfer id)CreateSRGBColor(r, g, b, a),
                 };
                 NSAttributedString* ellStr = [[NSAttributedString alloc] initWithString:@"..." attributes:ellAttrs];
                 CTLineRef ellToken = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellStr);
@@ -1166,7 +1177,10 @@ void wi_draw_brand_text(const char* text_utf8, float x, float y, float w, float 
         if ([ns length] == 0) return;
 
         CTFontRef font = CreateWatchItFont(@"Audiowide", fontSize, 700, @"Avenir Next Bold");
-        NSColor* nsCol = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+        if (!font) {
+            font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
+        }
+        id cgCol = (__bridge_transfer id)CreateSRGBColor(r, g, b, a);
         CGFloat asc = CTFontGetAscent(font);
         CGFloat desc = CTFontGetDescent(font);
         CGFloat baselineY = y + (h - (asc + desc)) * 0.5f + asc;
@@ -1183,7 +1197,7 @@ void wi_draw_brand_text(const char* text_utf8, float x, float y, float w, float 
                 NSString* ch = [ns substringWithRange:NSMakeRange(i, 1)];
                 NSDictionary* attrs = @{
                     (__bridge NSString*)kCTFontAttributeName : (__bridge id)font,
-                    (__bridge NSString*)kCTForegroundColorAttributeName : nsCol,
+                    (__bridge NSString*)kCTForegroundColorAttributeName : cgCol,
                 };
                 NSAttributedString* as = [[NSAttributedString alloc] initWithString:ch attributes:attrs];
                 CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
@@ -1196,7 +1210,7 @@ void wi_draw_brand_text(const char* text_utf8, float x, float y, float w, float 
         } else {
             NSDictionary* attrs = @{
                 (__bridge NSString*)kCTFontAttributeName : (__bridge id)font,
-                (__bridge NSString*)kCTForegroundColorAttributeName : nsCol,
+                (__bridge NSString*)kCTForegroundColorAttributeName : cgCol,
             };
             NSAttributedString* as = [[NSAttributedString alloc] initWithString:ns attributes:attrs];
             CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
@@ -1364,7 +1378,7 @@ void wi_update_video_frame(const void* bgra, int w, int h) {
     CFRelease(cfData);
     if (!provider) return;
 
-    CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little;
+    CGBitmapInfo info = (CGBitmapInfo)((uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Little);
     g_videoImg = CGImageCreate(
         (size_t)w, (size_t)h, 8, 32, (size_t)w * 4,
         g_colorSpace, info, provider, NULL, true, kCGRenderingIntentDefault
