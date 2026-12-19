@@ -117,6 +117,7 @@ func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error
 	}
 	if isHTTPURL(mediaURL) {
 		args = append(args, "-user_agent", scraper.UserAgent)
+		args = append(args, httpTLSArgs(mediaURL)...)
 	}
 	args = append(args, mediaURL)
 

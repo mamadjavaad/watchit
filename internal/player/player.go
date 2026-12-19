@@ -630,6 +630,7 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 			"-reconnect_streamed", "1",
 			"-reconnect_delay_max", "5",
 		)
+		args = append(args, httpTLSArgs(mediaURL)...)
 	}
 	args = append(args, "-hwaccel", "auto")
 	if seekSec > 0.05 {

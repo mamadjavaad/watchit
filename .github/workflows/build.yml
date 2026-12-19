@@ -178,10 +178,10 @@ jobs:
           unzip -o -j ffprobe.zip ffprobe -d dist/WatchIt.app/Contents/MacOS/
           chmod +x dist/WatchIt.app/Contents/MacOS/ffmpeg dist/WatchIt.app/Contents/MacOS/ffprobe
           file dist/WatchIt.app/Contents/MacOS/ffmpeg dist/WatchIt.app/Contents/MacOS/ffprobe
-          TLS_OUT=$(SSL_CERT_FILE=/etc/ssl/cert.pem dist/WatchIt.app/Contents/MacOS/ffprobe -v error -i https://example.com 2>&1 || true)
+          TLS_OUT=$(dist/WatchIt.app/Contents/MacOS/ffprobe -v error -ca_file /etc/ssl/cert.pem -i https://example.com 2>&1 || true)
           echo "$TLS_OUT"
           if echo "$TLS_OUT" | grep -qi "certificate verify failed"; then
-            echo "::error::ffprobe TLS verification failed with SSL_CERT_FILE=/etc/ssl/cert.pem"
+            echo "::error::ffprobe TLS verification failed with -ca_file /etc/ssl/cert.pem"
             exit 1
           fi
           rm -f ffmpeg.zip ffprobe.zip
