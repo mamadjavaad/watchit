@@ -4,7 +4,7 @@ package winui
 
 /*
 #cgo windows CXXFLAGS: -std=c++17 -O2 -DUNICODE -D_UNICODE
-#cgo windows LDFLAGS: -ld2d1 -ldwrite -ldwmapi -lwindowscodecs -lole32 -lwinmm -lgdi32 -luser32 -luuid
+#cgo windows LDFLAGS: -static -static-libgcc -static-libstdc++ -ld2d1 -ldwrite -ldwmapi -lwindowscodecs -lole32 -lwinmm -lgdi32 -luser32 -luuid
 #cgo darwin CXXFLAGS: -x objective-c++ -std=c++17 -O2 -fobjc-arc
 #cgo darwin LDFLAGS: -lobjc -framework Cocoa -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation
 #include <stdlib.h>

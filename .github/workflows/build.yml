@@ -209,11 +209,31 @@ jobs:
           GOOS: windows
           GOARCH: amd64
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -ldflags="-H=windowsgui -s -w" -o dist/watchit.exe ./cmd/watchit
+          New-Item -ItemType Directory -Force -Path dist/WatchIt | Out-Null
+          go build -ldflags="-H=windowsgui -s -w" -o dist/WatchIt/watchit.exe ./cmd/watchit
+          $dlls = objdump -p dist/WatchIt/watchit.exe | Select-String "DLL Name:"
+          $dlls
+          $bad = $dlls | Where-Object { $_ -match "libstdc\+\+|libgcc|libwinpthread" }
+          if ($bad) {
+            Write-Error "Unexpected dynamic MinGW DLL dependency: $bad"
+            exit 1
+          }
 
-      - name: Upload Windows binary artifact
+      - name: Bundle Windows FFmpeg & FFprobe (shared)
+        run: |
+          curl.exe -fSL --retry 3 -o ffmpeg-win64-shared.zip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+          Expand-Archive -Path ffmpeg-win64-shared.zip -DestinationPath ffmpeg_tmp -Force
+          $ffBin = (Get-ChildItem -Path ffmpeg_tmp -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).DirectoryName
+          if (-not $ffBin) { Write-Error "ffmpeg.exe not found in archive"; exit 1 }
+          Copy-Item (Join-Path $ffBin "ffmpeg.exe")  -Destination dist/WatchIt/ -Force
+          Copy-Item (Join-Path $ffBin "ffprobe.exe") -Destination dist/WatchIt/ -Force
+          Copy-Item (Join-Path $ffBin "*.dll")       -Destination dist/WatchIt/ -Force
+          & .\dist\WatchIt\ffmpeg.exe -version | Select-Object -First 2
+          & .\dist\WatchIt\ffprobe.exe -version | Select-Object -First 2
+          Remove-Item -Recurse -Force ffmpeg_tmp, ffmpeg-win64-shared.zip
+
+      - name: Upload Windows portable bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: WatchIt-Windows-amd64
-          path: dist/watchit.exe
+          path: dist/WatchIt/
