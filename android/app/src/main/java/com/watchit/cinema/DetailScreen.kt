@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -62,6 +63,7 @@ fun DetailScreen(
     loading: Boolean,
     error: String?,
     theme: ThemeState,
+    onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onPlay: (items: List<DownloadItem>, idx: Int, title: String, seasonTitle: String) -> Unit,
@@ -83,130 +85,132 @@ fun DetailScreen(
         }
     }
 
-    if (loading && detail == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = preset.accent, strokeWidth = 3.dp)
-                Spacer(Modifier.height(12.dp))
-                Text("در حال دریافت اطلاعات...", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 14.sp)
-            }
-        }
-        return
-    }
-
-    if (error != null && detail == null) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ColSurface,
-                border = BorderStroke(1.dp, ColCrimson.copy(alpha = 0.5f)),
-            ) {
-                Column(modifier = Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("خطا در بارگذاری صفحه", color = ColText, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text(error, color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 12.5.sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(16.dp))
-                    AccentPillButton("تلاش مجدد", Icons.Rounded.Refresh, true, preset, onClick = onRetry)
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            loading && detail == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = preset.accent, strokeWidth = 3.dp)
+                        Spacer(Modifier.height(12.dp))
+                        Text("در حال دریافت اطلاعات...", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 14.sp)
+                    }
                 }
             }
-        }
-        return
-    }
 
-    val d = detail ?: return
-
-    fun findPrimaryPlay(): Triple<List<DownloadItem>, Int, String>? {
-        for (g in d.movieGroups) {
-            if (g.items.isNotEmpty()) return Triple(g.items, 0, "")
-        }
-        for (s in d.seasons) {
-            for (g in s.groups) {
-                val firstTier = g.tiers.firstOrNull()
-                if (firstTier != null && firstTier.items.isNotEmpty()) {
-                    return Triple(firstTier.items, 0, s.title)
+            error != null && detail == null -> {
+                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ColSurface,
+                        border = BorderStroke(1.dp, ColCrimson.copy(alpha = 0.5f)),
+                    ) {
+                        Column(modifier = Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("خطا در بارگذاری صفحه", color = ColText, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(error, color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 12.5.sp, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(16.dp))
+                            AccentPillButton("تلاش مجدد", Icons.Rounded.Refresh, true, preset, onClick = onRetry)
+                        }
+                    }
                 }
             }
-            val firstDirect = s.directTiers.firstOrNull()
-            if (firstDirect != null && firstDirect.items.isNotEmpty()) {
-                return Triple(firstDirect.items, 0, s.title)
-            }
-        }
-        return null
-    }
 
-    fun toggleFolder(folder: DownloadItem) {
-        val loaded = folderTiers[folder.url]
-        if (loaded != null && loaded.tiers.isNotEmpty()) {
-            folderExpanded[folder.url] = !(folderExpanded[folder.url] ?: true)
-            return
-        }
-        if (folderLoading[folder.url] == true) return
-        folderExpanded[folder.url] = true
-        folderLoading[folder.url] = true
-        folderError[folder.url] = null
-        scope.launch {
-            try {
-                val res = WatchItCore.fetchFolderTiers(folder.url, folder.label, folder.audioKind)
-                folderLoading[folder.url] = false
-                if (res.tiers.isEmpty()) {
-                    folderError[folder.url] = "فایل قابل پخشی در این پوشه یافت نشد."
-                } else {
-                    folderTiers[folder.url] = res
+            detail != null -> {
+                val d = detail
+
+                fun findPrimaryPlay(): Triple<List<DownloadItem>, Int, String>? {
+                    for (g in d.movieGroups) {
+                        if (g.items.isNotEmpty()) return Triple(g.items, 0, "")
+                    }
+                    for (s in d.seasons) {
+                        for (g in s.groups) {
+                            val firstTier = g.tiers.firstOrNull()
+                            if (firstTier != null && firstTier.items.isNotEmpty()) {
+                                return Triple(firstTier.items, 0, s.title)
+                            }
+                        }
+                        val firstDirect = s.directTiers.firstOrNull()
+                        if (firstDirect != null && firstDirect.items.isNotEmpty()) {
+                            return Triple(firstDirect.items, 0, s.title)
+                        }
+                    }
+                    return null
+                }
+
+                fun toggleFolder(folder: DownloadItem) {
+                    val loaded = folderTiers[folder.url]
+                    if (loaded != null && loaded.tiers.isNotEmpty()) {
+                        folderExpanded[folder.url] = !(folderExpanded[folder.url] ?: true)
+                        return
+                    }
+                    if (folderLoading[folder.url] == true) return
                     folderExpanded[folder.url] = true
+                    folderLoading[folder.url] = true
+                    folderError[folder.url] = null
+                    scope.launch {
+                        try {
+                            val res = WatchItCore.fetchFolderTiers(folder.url, folder.label, folder.audioKind)
+                            folderLoading[folder.url] = false
+                            if (res.tiers.isEmpty()) {
+                                folderError[folder.url] = "فایل قابل پخشی در این پوشه یافت نشد."
+                            } else {
+                                folderTiers[folder.url] = res
+                                folderExpanded[folder.url] = true
+                            }
+                        } catch (e: Exception) {
+                            folderLoading[folder.url] = false
+                            folderError[folder.url] = e.message ?: "خطا در دریافت پوشه"
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                folderLoading[folder.url] = false
-                folderError[folder.url] = e.message ?: "خطا در دریافت پوشه"
-            }
-        }
-    }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
-    ) {
-        // 1. Unified Cinema Detail Hero
-        item(key = "hero") {
-            val bannerImg = d.bannerUrl.ifBlank { d.posterUrl }
-            val metaChips = buildList {
-                add(if (d.isSeries) "سریال" else "فیلم")
-                if (hasMeta(d.year)) add(d.year)
-                if (hasMeta(d.rating)) add("IMDb ${d.rating}/10")
-                if (hasMeta(d.runtime)) add(d.runtime)
-                if (hasMeta(d.ageRating)) add(d.ageRating)
-                if (hasMeta(d.satisfaction)) add("رضایت ${d.satisfaction}")
-            }.joinToString("   ·   ")
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                TopAlignedAsyncImage(
-                    url = bannerImg,
-                    contentDescription = d.title,
-                    alignYBias = -0.84f,
-                    alpha = 0.88f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color(0x660F0F0F),
-                                0.35f to Color(0x730F0F14),
-                                0.78f to Color(0xDB0F0F0F),
-                                1.0f to ColBg,
-                            )
-                        ),
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 110.dp, bottom = 12.dp),
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 32.dp),
                 ) {
+                    // 1. Unified Cinema Detail Hero
+                    item(key = "hero") {
+                        val bannerImg = d.bannerUrl.ifBlank { d.posterUrl }
+                        val metaChips = buildList {
+                            add(if (d.isSeries) "سریال" else "فیلم")
+                            if (hasMeta(d.year)) add(d.year)
+                            if (hasMeta(d.rating)) add("IMDb ${d.rating}/10")
+                            if (hasMeta(d.runtime)) add(d.runtime)
+                            if (hasMeta(d.ageRating)) add(d.ageRating)
+                            if (hasMeta(d.satisfaction)) add("رضایت ${d.satisfaction}")
+                        }.joinToString("   ·   ")
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            TopAlignedAsyncImage(
+                                url = bannerImg,
+                                contentDescription = d.title,
+                                alignYBias = -0.84f,
+                                alpha = 0.88f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(310.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(310.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color(0x660F0F0F),
+                                            0.35f to Color(0x730F0F14),
+                                            0.78f to Color(0xDB0F0F0F),
+                                            1.0f to ColBg,
+                                        )
+                                    ),
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(top = 62.dp, bottom = 12.dp),
+                            ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -658,6 +662,40 @@ fun DetailScreen(
         }
 
         item { Spacer(Modifier.navigationBarsPadding()) }
+                }
+            }
+        }
+
+        // Floating Back Pill at top-left (visual end in RTL)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(38.dp)
+                .clip(RoundedCornerShape(19.dp))
+                .background(Color(0xBA14151C))
+                .border(1.dp, ColBorderHi, RoundedCornerShape(19.dp))
+                .clickable(onClick = onBack)
+                .padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "بازگشت",
+                color = ColText,
+                fontFamily = VazirmatnFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.ChevronLeft,
+                contentDescription = "بازگشت",
+                tint = ColText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

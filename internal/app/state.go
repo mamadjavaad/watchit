@@ -348,6 +348,8 @@ func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 		a.pushHistory()
 	}
 	a.view = ViewDetail
+	a.searchFocused = false
+	a.settingsOpen = false
 	a.scrollY = 0
 	a.targetScrollY = 0
 	delete(a.rowScrollX, "det:cast")
@@ -1247,7 +1249,7 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 		a.renderHeader()
 	case ViewDetail:
 		a.renderDetail()
-		a.renderHeader()
+		a.renderDetailBackButton()
 	case ViewPlayer:
 		a.renderPlayer()
 	}
@@ -1362,7 +1364,7 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	wasFocused := a.searchFocused
-	if a.view != ViewPlayer && !a.settingsOpen && a.searchRect.Contains(x, y) {
+	if a.view != ViewPlayer && a.view != ViewDetail && !a.settingsOpen && a.searchRect.Contains(x, y) {
 		a.searchFocused = true
 	} else {
 		a.searchFocused = false
@@ -1484,7 +1486,7 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		return
 	}
 
-	if (ctrl && (vk == 'F' || vk == 'f')) || (!a.searchFocused && vk == 0xBF) {
+	if a.view != ViewDetail && ((ctrl && (vk == 'F' || vk == 'f')) || (!a.searchFocused && vk == 0xBF)) {
 		a.settingsOpen = false
 		a.searchFocused = true
 		winui.SetAnimTimer(true)

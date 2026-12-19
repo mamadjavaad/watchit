@@ -18,7 +18,7 @@ func (a *App) renderHeader() {
 
 	// Transparent at top over #0F0F0F, smoothly solidifying on scroll
 	solidT := float32(1.0)
-	if a.view == ViewHome || a.view == ViewDetail {
+	if a.view == ViewHome {
 		solidT = a.scrollY / 80.0
 		if solidT < 0 {
 			solidT = 0
@@ -31,68 +31,34 @@ func (a *App) renderHeader() {
 		winui.FillRect(winui.Rect{X: 0, Y: headerHeight - 1, W: w, H: 1}, ColBorder.WithAlpha(0.10*solidT))
 	}
 
-	// Left: Back button on detail page, otherwise Audiowide WATCHIT wordmark (Home button)
-	x := padX
-	if a.view == ViewDetail {
-		backH := float32(38)
-		backY := float32(17)
-		if w < 600 {
-			backH = 34
-			backY = 19
-		}
-		backW := float32(104)
-		iconOnly := w < 540
-		if iconOnly {
-			backW = backH
-		}
-		backRect := winui.Rect{X: x, Y: backY, W: backW, H: backH}
-		bkHover := a.getHover("hdr:back")
-		if bkHover > 0.02 {
-			a.drawScaledGlow(backRect.X+backW*0.5, backRect.Y+backH*0.5, backW*0.65, backH*0.9, a.theme.Preset.Glow, 0.16*bkHover)
-		}
-		bg := lerpColor(ColPillBg, winui.RGBA(44, 44, 50, 0.96), bkHover)
-		winui.FillRoundedRect(backRect, backH*0.5, bg)
-		winui.StrokeRoundedRect(backRect, backH*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), bkHover))
-		fg := lerpColor(ColTextMuted, ColText, bkHover)
-		if iconOnly {
-			winui.DrawIcon(winui.IconBack, backRect.X+backW*0.5, backRect.Y+backH*0.5, 16, 1.85, fg)
-		} else {
-			winui.DrawIcon(winui.IconBack, backRect.X+20, backRect.Y+backH*0.5, 15, 1.85, fg)
-			winui.DrawText("بازگشت", winui.Rect{X: backRect.X + 34, Y: backRect.Y, W: backRect.W - 44, H: backRect.H}, 13, 600, fg, winui.AlignCenter, winui.VAlignCenter, false, true)
-		}
-		a.registerHit("hdr:back", backRect, true, func(_, _ float32) {
-			a.settingsOpen = false
-			a.goBack()
-		})
-		x += backW + 10
-	} else {
-		brandW := float32(162)
-		brandFont := float32(22)
-		brandSpacing := float32(2.0)
-		brandAdvance := float32(170)
-		if w < 680 {
-			brandW = 126
-			brandFont = 18
-			brandSpacing = 1.4
-			brandAdvance = 132
-		}
-		brandRect := winui.Rect{X: x, Y: 14, W: brandW, H: 44}
-		brandHover := a.getHover("hdr:brand")
-		a.drawScaledGlow(brandRect.X+brandW*0.42, 36, brandW*0.52, 24, a.theme.Preset.Glow, 0.16+0.14*brandHover)
-		brandCol := lerpColor(accent, a.theme.Preset.Hover, brandHover)
-		if a.theme.Preset.UseGradient {
-			brandCol = lerpColor(winui.RGBA(244, 246, 252, 1.0), winui.RGBA(255, 255, 255, 1.0), brandHover)
-		}
-		winui.DrawBrandText("WATCHIT", winui.Rect{X: brandRect.X, Y: brandRect.Y + 1.5, W: brandRect.W, H: brandRect.H}, brandFont, brandSpacing, winui.RGBA(0, 0, 0, 0.62))
-		winui.DrawBrandText("WATCHIT", brandRect, brandFont, brandSpacing, brandCol)
-		a.registerHit("hdr:brand", brandRect, true, func(_, _ float32) {
-			a.view = ViewHome
-			a.scrollY = 0
-			a.targetScrollY = 0
-			a.settingsOpen = false
-		})
-		x += brandAdvance
+	// Left: Audiowide WATCHIT wordmark acts directly as Home button
+	brandW := float32(162)
+	brandFont := float32(22)
+	brandSpacing := float32(2.0)
+	brandAdvance := float32(170)
+	if w < 680 {
+		brandW = 126
+		brandFont = 18
+		brandSpacing = 1.4
+		brandAdvance = 132
 	}
+	x := padX
+	brandRect := winui.Rect{X: x, Y: 14, W: brandW, H: 44}
+	brandHover := a.getHover("hdr:brand")
+	a.drawScaledGlow(brandRect.X+brandW*0.42, 36, brandW*0.52, 24, a.theme.Preset.Glow, 0.16+0.14*brandHover)
+	brandCol := lerpColor(accent, a.theme.Preset.Hover, brandHover)
+	if a.theme.Preset.UseGradient {
+		brandCol = lerpColor(winui.RGBA(244, 246, 252, 1.0), winui.RGBA(255, 255, 255, 1.0), brandHover)
+	}
+	winui.DrawBrandText("WATCHIT", winui.Rect{X: brandRect.X, Y: brandRect.Y + 1.5, W: brandRect.W, H: brandRect.H}, brandFont, brandSpacing, winui.RGBA(0, 0, 0, 0.62))
+	winui.DrawBrandText("WATCHIT", brandRect, brandFont, brandSpacing, brandCol)
+	a.registerHit("hdr:brand", brandRect, true, func(_, _ float32) {
+		a.view = ViewHome
+		a.scrollY = 0
+		a.targetScrollY = 0
+		a.settingsOpen = false
+	})
+	x += brandAdvance
 
 	// Right: Icon-only Settings Gear circle button
 	gearSz := float32(38)
@@ -212,4 +178,41 @@ func (a *App) renderHeader() {
 			a.triggerSearch(true)
 		})
 	}
+}
+
+func (a *App) renderDetailBackButton() {
+	w := float32(a.width)
+	padX := layoutPadX(w)
+	accent := a.theme.Preset.Accent
+
+	backH := float32(38)
+	backY := float32(20)
+	if w < 600 {
+		backH = 34
+		backY = 16
+	}
+	backW := float32(104)
+	iconOnly := w < 540
+	if iconOnly {
+		backW = backH
+	}
+	backRect := winui.Rect{X: padX, Y: backY, W: backW, H: backH}
+	bkHover := a.getHover("hdr:back")
+	if bkHover > 0.02 {
+		a.drawScaledGlow(backRect.X+backW*0.5, backRect.Y+backH*0.5, backW*0.65, backH*0.9, a.theme.Preset.Glow, 0.18*bkHover)
+	}
+	bg := lerpColor(winui.RGBA(18, 19, 25, 0.78), winui.RGBA(42, 44, 52, 0.94), bkHover)
+	winui.FillRoundedRect(backRect, backH*0.5, bg)
+	winui.StrokeRoundedRect(backRect, backH*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), bkHover))
+	fg := lerpColor(ColTextMuted, ColText, bkHover)
+	if iconOnly {
+		winui.DrawIcon(winui.IconBack, backRect.X+backW*0.5, backRect.Y+backH*0.5, 16, 1.85, fg)
+	} else {
+		winui.DrawIcon(winui.IconBack, backRect.X+20, backRect.Y+backH*0.5, 15, 1.85, fg)
+		winui.DrawText("بازگشت", winui.Rect{X: backRect.X + 34, Y: backRect.Y, W: backRect.W - 44, H: backRect.H}, 13, 600, fg, winui.AlignCenter, winui.VAlignCenter, false, true)
+	}
+	a.registerHit("hdr:back", backRect, true, func(_, _ float32) {
+		a.settingsOpen = false
+		a.goBack()
+	})
 }

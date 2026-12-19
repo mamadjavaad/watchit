@@ -38,8 +38,8 @@ func (a *App) renderDetail() {
 			errW = contentW
 		}
 		errY := h * 0.34
-		if errY < headerHeight+24 {
-			errY = headerHeight + 24
+		if errY < 76 {
+			errY = 76
 		}
 		card := winui.Rect{X: (w - errW) * 0.5, Y: errY, W: errW, H: 184}
 		a.drawGlassPanel(card, 16, 0.4, ColCrimson)
@@ -240,12 +240,12 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 		if firstURL != "" {
 			belowH += btnH + 8
 		}
-		bannerH = headerHeight + 16 + topH + 16 + belowH + 32
+		bannerH = 64 + topH + 16 + belowH + 28
 		targetH := w / 1.85
-		if targetH < 380 {
-			targetH = 380
-		} else if targetH > 460 {
-			targetH = 460
+		if targetH < 360 {
+			targetH = 360
+		} else if targetH > 440 {
+			targetH = 440
 		}
 		if bannerH < targetH {
 			bannerH = targetH
@@ -306,19 +306,19 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 		if posterH > innerH {
 			innerH = posterH
 		}
-		bannerH = headerHeight + 48 + innerH + 48
+		bannerH = 40 + innerH + 44
 		targetH := w / 2.18
 		if w >= 960 {
-			if targetH < 500 {
-				targetH = 500
-			} else if targetH > 640 {
-				targetH = 640
+			if targetH < 420 {
+				targetH = 420
+			} else if targetH > 580 {
+				targetH = 580
 			}
 		} else {
-			if targetH < 440 {
-				targetH = 440
-			} else if targetH > 540 {
-				targetH = 540
+			if targetH < 380 {
+				targetH = 380
+			} else if targetH > 480 {
+				targetH = 480
 			}
 		}
 		if bannerH < targetH {
@@ -369,13 +369,13 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 			a.drawScaledGlow(w*0.82, y+bannerH*0.64, w*0.26, bannerH*0.32, a.theme.Preset.Secondary, 0.08)
 		}
 
-		// Soft top scrim for floating header readability while keeping upper artwork clear
+		// Soft top scrim for floating back button readability while keeping upper artwork clear
 		winui.FillGrad4Rect(
-			winui.Rect{X: 0, Y: y, W: w, H: 96},
+			winui.Rect{X: 0, Y: y, W: w, H: 76},
 			0, true, 0.36, 0.74,
-			winui.RGBA(15, 15, 15, 0.58),
-			winui.RGBA(15, 15, 15, 0.22),
-			winui.RGBA(15, 15, 15, 0.04),
+			winui.RGBA(15, 15, 15, 0.42),
+			winui.RGBA(15, 15, 15, 0.16),
+			winui.RGBA(15, 15, 15, 0.03),
 			winui.RGBA(15, 15, 15, 0.00),
 		)
 
@@ -391,17 +391,17 @@ func (a *App) renderUnifiedDetailHero(d *model.MediaDetail, padX, y, w, viewH fl
 
 		var cy float32
 		if compact {
-			posterY = y + headerHeight + 16
+			posterY = y + 64
 			cy = posterY
 		} else {
-			contentTopY := y + headerHeight + 36 + (innerH-stackH)*0.4
-			posterY = y + headerHeight + 36 + (innerH-posterH)*0.4
-			if posterY < y+headerHeight+24 {
-				posterY = y + headerHeight + 24
+			contentTopY := y + 36 + (innerH-stackH)*0.4
+			posterY = y + 36 + (innerH-posterH)*0.4
+			if posterY < y+24 {
+				posterY = y + 24
 			}
 			cy = contentTopY
-			if cy < y+headerHeight+24 {
-				cy = y + headerHeight + 24
+			if cy < y+24 {
+				cy = y + 24
 			}
 		}
 

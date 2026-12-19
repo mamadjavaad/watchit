@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -312,8 +311,6 @@ fun WatchItHeaderBar(
     onLogoClick: () -> Unit,
     onSettingsClick: () -> Unit,
     preset: AccentPreset,
-    showBack: Boolean = false,
-    onBackClick: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     Row(
@@ -400,47 +397,18 @@ fun WatchItHeaderBar(
 
         Spacer(Modifier.width(12.dp))
 
-        // Back button on detail page, otherwise Audiowide WATCHIT wordmark (Home button)
-        if (showBack) {
-            Row(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(Color(0xFF1A1B22))
-                    .border(1.dp, ColBorderHi, RoundedCornerShape(19.dp))
-                    .clickable(onClick = onBackClick)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "بازگشت",
-                    color = ColText,
-                    fontFamily = VazirmatnFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    Icons.Rounded.ChevronLeft,
-                    contentDescription = "بازگشت",
-                    tint = ColText,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        } else {
-            Text(
-                text = "WATCHIT",
-                color = if (preset.useGradient) Color.White else preset.accent,
-                fontFamily = AudiowideFontFamily,
-                fontSize = 18.sp,
-                letterSpacing = 1.6.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onLogoClick)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-        }
+        // Audiowide WATCHIT wordmark (Home button)
+        Text(
+            text = "WATCHIT",
+            color = if (preset.useGradient) Color.White else preset.accent,
+            fontFamily = AudiowideFontFamily,
+            fontSize = 18.sp,
+            letterSpacing = 1.6.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onLogoClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        )
     }
 }
 

@@ -313,53 +313,46 @@ class MainActivity : ComponentActivity() {
 
                                 else -> {
                                     Column(modifier = Modifier.fillMaxSize()) {
-                                        WatchItHeaderBar(
-                                            searchQuery = searchQuery,
-                                            onSearchChange = { q ->
-                                                searchQuery = q
-                                                searchJob?.cancel()
-                                                val trimmed = q.trim()
-                                                if (trimmed.isEmpty()) {
-                                                    if (currentRoute is Route.Search && backStack.size > 1) {
-                                                        backStack.removeAt(backStack.lastIndex)
-                                                    }
-                                                } else {
-                                                    if (currentRoute !is Route.Search) {
-                                                        backStack.add(Route.Search(trimmed))
+                                        if (currentRoute !is Route.Detail) {
+                                            WatchItHeaderBar(
+                                                searchQuery = searchQuery,
+                                                onSearchChange = { q ->
+                                                    searchQuery = q
+                                                    searchJob?.cancel()
+                                                    val trimmed = q.trim()
+                                                    if (trimmed.isEmpty()) {
+                                                        if (currentRoute is Route.Search && backStack.size > 1) {
+                                                            backStack.removeAt(backStack.lastIndex)
+                                                        }
                                                     } else {
-                                                        backStack[backStack.lastIndex] = Route.Search(trimmed)
-                                                    }
-                                                    searchLoading = true
-                                                    searchError = null
-                                                    searchJob = scope.launch {
-                                                        delay(360)
-                                                        try {
-                                                            searchResults = WatchItCore.search(trimmed)
-                                                            searchError = null
-                                                        } catch (e: Exception) {
-                                                            searchError = e.message ?: "خطا در جستجو"
-                                                        } finally {
-                                                            searchLoading = false
+                                                        if (currentRoute !is Route.Search) {
+                                                            backStack.add(Route.Search(trimmed))
+                                                        } else {
+                                                            backStack[backStack.lastIndex] = Route.Search(trimmed)
+                                                        }
+                                                        searchLoading = true
+                                                        searchError = null
+                                                        searchJob = scope.launch {
+                                                            delay(360)
+                                                            try {
+                                                                searchResults = WatchItCore.search(trimmed)
+                                                                searchError = null
+                                                            } catch (e: Exception) {
+                                                                searchError = e.message ?: "خطا در جستجو"
+                                                            } finally {
+                                                                searchLoading = false
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            },
-                                            onLogoClick = {
-                                                backStack.clear()
-                                                backStack.add(Route.Home)
-                                            },
-                                            onSettingsClick = { showSettings = true },
-                                            preset = theme.preset,
-                                            showBack = currentRoute is Route.Detail,
-                                            onBackClick = {
-                                                if (backStack.size > 1) {
-                                                    backStack.removeAt(backStack.lastIndex)
-                                                } else {
+                                                },
+                                                onLogoClick = {
                                                     backStack.clear()
                                                     backStack.add(Route.Home)
-                                                }
-                                            },
-                                        )
+                                                },
+                                                onSettingsClick = { showSettings = true },
+                                                preset = theme.preset,
+                                            )
+                                        }
 
                                         Box(modifier = Modifier.weight(1f)) {
                                             when (currentRoute) {
@@ -396,6 +389,14 @@ class MainActivity : ComponentActivity() {
                                                     loading = detailLoading,
                                                     error = detailError,
                                                     theme = theme,
+                                                    onBack = {
+                                                        if (backStack.size > 1) {
+                                                            backStack.removeAt(backStack.lastIndex)
+                                                        } else {
+                                                            backStack.clear()
+                                                            backStack.add(Route.Home)
+                                                        }
+                                                    },
                                                     onRetry = { openDetail(currentRoute.url, true) },
                                                     onOpenDetail = { openDetail(it) },
                                                     onPlay = ::startPlaylistPlay,
