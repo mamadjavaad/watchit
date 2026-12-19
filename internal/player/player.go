@@ -620,23 +620,42 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		}
 	}
 
+	streamURL := mediaURL
+	if needsLocalTLSProxy(mediaURL) {
+		proxy, err := startMediaProxy(ctx, mediaURL)
+		if err != nil {
+			if wo != nil {
+				wo.Close()
+			}
+			if ln != nil {
+				_ = ln.Close()
+			}
+			if subLn != nil {
+				_ = subLn.Close()
+			}
+			p.failSession(gen, fmt.Errorf("start local media proxy: %w", err))
+			return
+		}
+		defer proxy.Close()
+		streamURL = proxy.URL()
+	}
+
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
 	}
-	if isHTTPURL(mediaURL) {
+	if isHTTPURL(streamURL) {
 		args = append(args,
 			"-user_agent", scraper.UserAgent,
 			"-reconnect", "1",
 			"-reconnect_streamed", "1",
 			"-reconnect_delay_max", "5",
 		)
-		args = append(args, httpTLSArgs(mediaURL)...)
 	}
 	args = append(args, "-hwaccel", "auto")
 	if seekSec > 0.05 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", seekSec))
 	}
-	args = append(args, "-i", mediaURL)
+	args = append(args, "-i", streamURL)
 
 	// Video output to stdout (overlay bitmap subtitles directly if selected)
 	if isBitmapSub {

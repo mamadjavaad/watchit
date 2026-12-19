@@ -109,17 +109,26 @@ type ffprobeOutput struct {
 
 // Probe inspects stream metadata, duration, FPS, and audio/subtitle tracks via ffprobe.
 func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error) {
+	probeURL := mediaURL
+	if needsLocalTLSProxy(mediaURL) {
+		proxy, err := startMediaProxy(ctx, mediaURL)
+		if err != nil {
+			return nil, fmt.Errorf("start local media proxy: %w", err)
+		}
+		defer proxy.Close()
+		probeURL = proxy.URL()
+	}
+
 	args := []string{
 		"-v", "error",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
 	}
-	if isHTTPURL(mediaURL) {
+	if isHTTPURL(probeURL) {
 		args = append(args, "-user_agent", scraper.UserAgent)
-		args = append(args, httpTLSArgs(mediaURL)...)
 	}
-	args = append(args, mediaURL)
+	args = append(args, probeURL)
 
 	cmd := exec.CommandContext(ctx, ffprobePath, args...)
 	hideCmdWindow(cmd)
