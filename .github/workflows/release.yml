@@ -1,0 +1,93 @@
+name: Publish WatchIt Release (From Existing Build)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Git tag for the release"
+        required: true
+        default: "v0.0.1-alpha"
+        type: string
+      release_title:
+        description: "Release title (leave blank to use 'WatchIt Cinema <tag>')"
+        required: false
+        default: "WatchIt Cinema v0.0.1 Alpha"
+        type: string
+      run_id:
+        description: "Workflow run ID to pull artifacts from (leave blank for latest successful Build WatchIt run)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark release as pre-release"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  publish-existing-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download artifacts and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ inputs.release_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          FALLBACK_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          RUN_ID="$INPUT_RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(gh run list --repo "$REPO" --workflow "build.yml" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::No successful build.yml workflow run found."
+            exit 1
+          fi
+          echo "Using artifacts from workflow run: $RUN_ID"
+
+          TARGET_SHA="$(gh run view "$RUN_ID" --repo "$REPO" --json headSha --jq '.headSha // empty')"
+          if [ -z "$TARGET_SHA" ]; then
+            TARGET_SHA="$FALLBACK_SHA"
+          fi
+          echo "Target commit SHA: $TARGET_SHA"
+
+          mkdir -p artifacts release-assets
+          gh run download "$RUN_ID" --repo "$REPO" --dir artifacts \
+            -n WatchIt-Android \
+            -n WatchIt-macOS-arm64 \
+            -n WatchIt-Windows-amd64
+
+          cp artifacts/WatchIt-Android/WatchIt-Android.apk release-assets/WatchIt-Android.apk
+          cp artifacts/WatchIt-macOS-arm64/WatchIt-macOS-arm64.dmg release-assets/WatchIt-macOS-arm64.dmg
+          (cd artifacts/WatchIt-Windows-amd64 && zip -r ../../release-assets/WatchIt-Windows-amd64.zip .)
+          ls -lh release-assets
+
+          TITLE="$RELEASE_TITLE"
+          if [ -z "$TITLE" ]; then
+            TITLE="WatchIt Cinema $TAG_NAME"
+          fi
+
+          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber --repo "$REPO"
+          else
+            CREATE_ARGS=(
+              "$TAG_NAME"
+              release-assets/*
+              --repo "$REPO"
+              --target "$TARGET_SHA"
+              --title "$TITLE"
+              --generate-notes
+            )
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
+          fi
