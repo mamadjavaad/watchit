@@ -350,6 +350,15 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSettingsClick = { showSettings = true },
                                             preset = theme.preset,
+                                            showBack = currentRoute is Route.Detail,
+                                            onBackClick = {
+                                                if (backStack.size > 1) {
+                                                    backStack.removeAt(backStack.lastIndex)
+                                                } else {
+                                                    backStack.clear()
+                                                    backStack.add(Route.Home)
+                                                }
+                                            },
                                         )
 
                                         Box(modifier = Modifier.weight(1f)) {
