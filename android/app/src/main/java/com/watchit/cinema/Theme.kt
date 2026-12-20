@@ -639,7 +639,7 @@ fun WatchItSplashOverlay(
                     modifier = Modifier.height(56.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showSpinner,
                         enter = fadeIn(animationSpec = tween(300)),
                     ) {
