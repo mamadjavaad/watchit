@@ -419,8 +419,8 @@ fun WatchItHeaderBar(
             contentDescription = "WatchIt",
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .width(54.dp)
-                .height(34.dp)
+                .width(58.dp)
+                .height(36.dp)
                 .clickable(onClick = onLogoClick),
         )
     }

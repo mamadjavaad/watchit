@@ -31,23 +31,23 @@ func (a *App) renderHeader() {
 		winui.FillRect(winui.Rect{X: 0, Y: headerHeight - 1, W: w, H: 1}, ColBorder.WithAlpha(0.10*solidT))
 	}
 
-	// Left: Floating transparent Sculpted Glass "W" emblem acts directly as Home button
-	brandH := float32(38)
-	brandW := float32(61)
-	brandY := float32(17)
+	// Left: Floating transparent Sculpted Glass "W" emblem acts directly as Home button (exact 2:1 supersampled asset)
+	brandH := float32(40)
+	brandW := float32(64)
+	brandY := float32(16)
 	if w < 600 {
 		brandH = 32
-		brandW = 51
+		brandW = 52
 		brandY = 20
 	}
 	x := padX
 	brandRect := winui.Rect{X: x, Y: brandY, W: brandW, H: brandH}
 	brandHover := a.getHover("hdr:brand")
 	a.drawScaledGlow(brandRect.X+brandW*0.5, brandRect.Y+brandH*0.5, brandW*0.75, brandH*0.95, a.theme.Preset.Glow, 0.14+0.22*brandHover)
-	if !winui.HasImage(brandLogoImgID) && len(brandLogoPNG) > 0 {
-		winui.UploadImage(brandLogoImgID, brandLogoPNG)
+	if !winui.HasImage(brandLogoNavImgID) && len(brandLogoNavPNG) > 0 {
+		winui.UploadImage(brandLogoNavImgID, brandLogoNavPNG)
 	}
-	winui.DrawImage(brandLogoImgID, brandRect, 0, false, 0.94+0.06*brandHover)
+	winui.DrawImage(brandLogoNavImgID, brandRect, 0, false, 0.94+0.06*brandHover)
 	a.registerHit("hdr:brand", brandRect, true, func(_, _ float32) {
 		a.view = ViewHome
 		a.scrollY = 0

@@ -10,4 +10,10 @@ import (
 //go:embed brand_logo.png
 var brandLogoPNG []byte
 
-var brandLogoImgID = winui.ImageID("builtin://watchit_brand_logo_w")
+//go:embed brand_logo_nav.png
+var brandLogoNavPNG []byte
+
+var (
+	brandLogoImgID    = winui.ImageID("builtin://watchit_brand_logo_w")
+	brandLogoNavImgID = winui.ImageID("builtin://watchit_brand_logo_w_nav")
+)
