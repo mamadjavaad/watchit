@@ -67,16 +67,36 @@ jobs:
           rm -rf assets
 
       - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          keytool -genkeypair -v -keystore android/watchit-release.keystore -storetype PKCS12 \
-            -alias watchit -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass watchit123 -keypass watchit123 \
-            -dname "CN=WatchIt Cinema,O=WatchIt,C=US"
-          export WATCHIT_KEYSTORE="$(pwd)/android/watchit-release.keystore"
-          export WATCHIT_STORE_PASS="watchit123"
-          export WATCHIT_KEY_ALIAS="watchit"
-          export WATCHIT_KEY_PASS="watchit123"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            if [ -z "$ANDROID_STORE_PASS" ]; then
+              echo "::error::ANDROID_KEYSTORE_B64 is set, but ANDROID_STORE_PASS secret is missing."
+              exit 1
+            fi
+            printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > android/watchit-release.keystore
+            export WATCHIT_KEYSTORE="$(pwd)/android/watchit-release.keystore"
+            export WATCHIT_STORE_PASS="$ANDROID_STORE_PASS"
+            export WATCHIT_KEY_ALIAS="${ANDROID_KEY_ALIAS:-watchit}"
+            export WATCHIT_KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_STORE_PASS}"
+            echo "Using persistent Android release keystore from GitHub Secrets (alias: $WATCHIT_KEY_ALIAS)"
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not configured — generating a temporary keystore. Add ANDROID_KEYSTORE_B64 and ANDROID_STORE_PASS secrets for persistent signing."
+            keytool -genkeypair -v -keystore android/watchit-release.keystore -storetype PKCS12 \
+              -alias watchit -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass watchit123 -keypass watchit123 \
+              -dname "CN=WatchIt Cinema,O=WatchIt,C=US"
+            export WATCHIT_KEYSTORE="$(pwd)/android/watchit-release.keystore"
+            export WATCHIT_STORE_PASS="watchit123"
+            export WATCHIT_KEY_ALIAS="watchit"
+            export WATCHIT_KEY_PASS="watchit123"
+          fi
           gradle -p android assembleRelease --no-daemon
+          rm -f android/watchit-release.keystore
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/WatchIt-Android.apk
 
