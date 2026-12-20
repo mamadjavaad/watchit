@@ -494,8 +494,14 @@ int wi_init_and_run(const char* title_utf8, int width, int height) {
     if (!g_curHand) g_curHand = g_curArrow;
 
     HINSTANCE hInst = GetModuleHandleW(NULL);
-    HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
-    HICON hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+    int bigSz = GetSystemMetrics(SM_CXICON);
+    if (bigSz < 48) bigSz = 48;
+    int smSz = GetSystemMetrics(SM_CXSMICON);
+    if (smSz < 24) smSz = 24;
+    HICON hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, bigSz, bigSz, LR_SHARED);
+    if (!hIconBig) hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+    HICON hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, smSz, smSz, LR_SHARED);
+    if (!hIconSm)  hIconSm  = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     if (!hIconBig) hIconBig = LoadIconW(NULL, IDI_APPLICATION);
     if (!hIconSm)  hIconSm  = hIconBig;
 

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
             var appSettings by remember { mutableStateOf(AppSettings()) }
             var showSettings by remember { mutableStateOf(false) }
+            var splashMinElapsed by remember { mutableStateOf(false) }
             val theme = resolveTheme(appSettings)
 
             var homePage by remember { mutableStateOf<HomePage?>(null) }
@@ -241,6 +242,11 @@ class MainActivity : ComponentActivity() {
                 loadHome(false)
             }
 
+            LaunchedEffect(Unit) {
+                delay(1250)
+                splashMinElapsed = true
+            }
+
             BackHandler(enabled = backStack.size > 1 || showSettings) {
                 if (showSettings) {
                     showSettings = false
@@ -420,6 +426,12 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { showSettings = false },
                                 )
                             }
+
+                            val homeReady = !homeLoading || homePage != null || homeError != null
+                            WatchItSplashOverlay(
+                                visible = !splashMinElapsed || !homeReady,
+                                showSpinner = splashMinElapsed && !homeReady,
+                            )
                         }
                     }
                 }

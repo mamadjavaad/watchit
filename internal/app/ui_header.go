@@ -31,31 +31,30 @@ func (a *App) renderHeader() {
 		winui.FillRect(winui.Rect{X: 0, Y: headerHeight - 1, W: w, H: 1}, ColBorder.WithAlpha(0.10*solidT))
 	}
 
-	// Left: Sculpted Glass "W" emblem acts directly as Home button
-	brandSz := float32(42)
-	brandY := float32(15)
-	brandRad := float32(11.5)
+	// Left: Floating transparent Sculpted Glass "W" emblem acts directly as Home button
+	brandH := float32(38)
+	brandW := float32(61)
+	brandY := float32(17)
 	if w < 600 {
-		brandSz = 36
-		brandY = 18
-		brandRad = 10
+		brandH = 32
+		brandW = 51
+		brandY = 20
 	}
 	x := padX
-	brandRect := winui.Rect{X: x, Y: brandY, W: brandSz, H: brandSz}
+	brandRect := winui.Rect{X: x, Y: brandY, W: brandW, H: brandH}
 	brandHover := a.getHover("hdr:brand")
-	a.drawScaledGlow(brandRect.X+brandSz*0.5, brandRect.Y+brandSz*0.5, brandSz*0.95, brandSz*0.90, a.theme.Preset.Glow, 0.20+0.18*brandHover)
+	a.drawScaledGlow(brandRect.X+brandW*0.5, brandRect.Y+brandH*0.5, brandW*0.75, brandH*0.95, a.theme.Preset.Glow, 0.14+0.22*brandHover)
 	if !winui.HasImage(brandLogoImgID) && len(brandLogoPNG) > 0 {
 		winui.UploadImage(brandLogoImgID, brandLogoPNG)
 	}
-	winui.DrawImage(brandLogoImgID, brandRect, brandRad, true, 1.0)
-	winui.StrokeRoundedRect(brandRect, brandRad, 1.0+0.35*brandHover, lerpColor(winui.RGBA(185, 198, 255, 0.30), accent.WithAlpha(0.85), brandHover))
+	winui.DrawImage(brandLogoImgID, brandRect, 0, false, 0.94+0.06*brandHover)
 	a.registerHit("hdr:brand", brandRect, true, func(_, _ float32) {
 		a.view = ViewHome
 		a.scrollY = 0
 		a.targetScrollY = 0
 		a.settingsOpen = false
 	})
-	x += brandSz + 14
+	x += brandW + 14
 
 	// Right: Icon-only Settings Gear circle button
 	gearSz := float32(38)

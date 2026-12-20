@@ -71,6 +71,9 @@ type App struct {
 	theme        ThemeState
 	settingsOpen bool
 	settingsAnim float32
+	launchAt     time.Time
+	splashFade   float32
+	splashDone   bool
 
 	view    ViewKind
 	history []navEntry
@@ -177,6 +180,8 @@ func NewApp() *App {
 		selectedTier:   make(map[string]int),
 		watchHistory:   history.Load(),
 		lastFrameTime: time.Now(),
+		launchAt:      time.Now(),
+		splashFade:    1.0,
 		heroAutoAt:    time.Now().Add(7 * time.Second),
 		width:         1340,
 		height:        840,
@@ -1069,7 +1074,19 @@ func (a *App) stepAnimations(dt float32) bool {
 	if a.home != nil {
 		heroCount = len(a.home.Hero)
 	}
+	homeReady := !a.homeLoading || a.home != nil || a.homeErr != ""
 	a.dataMu.Unlock()
+
+	if !a.splashDone {
+		active = true
+		if float32(time.Since(a.launchAt).Seconds()) >= 1.25 && homeReady {
+			a.splashFade -= dt / 0.35
+			if a.splashFade <= 0 {
+				a.splashFade = 0
+				a.splashDone = true
+			}
+		}
+	}
 
 	if loading {
 		a.spinAngle += dt * 5.4
@@ -1256,6 +1273,10 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 
 	if a.view != ViewPlayer && (a.settingsOpen || a.settingsAnim > 0.01) {
 		a.renderSettingsDrawer()
+	}
+
+	if !a.splashDone {
+		a.renderSplash()
 	}
 
 	// Render transient toast notification
