@@ -35,6 +35,21 @@ var (
 // FetchDetail fetches and extracts banner, plot, metadata, and #downloads from a movie/series page.
 func (c *Client) FetchDetail(ctx context.Context, pageURL string) (*model.MediaDetail, error) {
 	resolved := c.ResolvePageURL(pageURL)
+	if u, err := url.Parse(resolved); err == nil && (u.Host == "" || c.isKnownSiteHost(u.Host)) {
+		reqURI := u.RequestURI()
+		if reqURI == "" {
+			reqURI = "/"
+		}
+		body, usedURL, fErr := c.fetchSiteWithFailover(ctx, reqURI, 5*time.Minute, "", func(b []byte) bool {
+			d := c.ParseDetail(resolved, string(b))
+			return d.Title != "" || len(d.MovieGroups) > 0 || len(d.Seasons) > 0
+		})
+		if fErr != nil {
+			return nil, fErr
+		}
+		return c.ParseDetail(usedURL, string(body)), nil
+	}
+
 	body, _, err := c.FetchBytes(ctx, resolved, 5*time.Minute, "")
 	if err != nil {
 		return nil, err
@@ -390,7 +405,7 @@ func (c *Client) isSiteNavigationURL(raw string) bool {
 			return true
 		}
 	}
-	if baseU, bErr := url.Parse(c.baseURL); bErr == nil && u.Host != "" && strings.EqualFold(u.Host, baseU.Host) && !isPlayableOrMediaURL(raw) {
+	if u.Host != "" && c.isKnownSiteHost(u.Host) && !isPlayableOrMediaURL(raw) {
 		return true
 	}
 	if u.Host == "" && strings.HasPrefix(raw, "/") && !isPlayableOrMediaURL(raw) {

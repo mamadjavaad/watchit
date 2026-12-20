@@ -24,7 +24,10 @@ var (
 
 // FetchHome fetches and parses the homepage hero spotlight and showcase sections.
 func (c *Client) FetchHome(ctx context.Context) (*model.HomePage, error) {
-	body, _, err := c.FetchBytes(ctx, c.baseURL+"/", 5*time.Minute, "")
+	body, _, err := c.fetchSiteWithFailover(ctx, "/", 5*time.Minute, "", func(b []byte) bool {
+		p := c.ParseHome(string(b))
+		return len(p.Hero) > 0 || len(p.Sections) > 0
+	})
 	if err != nil {
 		return nil, err
 	}

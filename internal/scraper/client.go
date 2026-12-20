@@ -11,14 +11,31 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	BaseURL    = "https://www.myf2mi.top"
-	CDNBaseURL = "https://intocdn.top"
-	UserAgent  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	BaseURL            = "https://www.myf2mi.top"
+	FallbackBaseURL    = "https://myfilm2mx.top"
+	DynamicRedirectURL = "https://fmdynamic.sidequest.dpdns.org"
+	CDNBaseURL         = "https://intocdn.top"
+	UserAgent          = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+
+var activeBaseURLVal atomic.Value
+
+func init() {
+	activeBaseURLVal.Store(BaseURL)
+}
+
+// ActiveBaseURL returns the latest working site origin used by WatchIt.
+func ActiveBaseURL() string {
+	if v, ok := activeBaseURLVal.Load().(string); ok && v != "" {
+		return v
+	}
+	return BaseURL
+}
 
 // ErrGeoBlocked indicates the CDN returned HTTP 503 or an Iran-IP restriction page.
 var ErrGeoBlocked = errors.New("downloads/streams require turning off VPN (Iran IP only / HTTP 503)")
@@ -28,17 +45,20 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// Client is an optimized HTTP/2-capable scraper client with in-memory TTL caching.
+// Client is an optimized HTTP/2-capable scraper client with in-memory TTL caching and domain failover.
 type Client struct {
-	httpClient *http.Client
-	baseURL    string
-	cdnURL     string
+	httpClient    *http.Client
+	baseURL       string
+	fallbackBases []string
+	dynamicURL    string
+	cdnURL        string
 
-	mu    sync.RWMutex
-	cache map[string]cacheEntry
+	mu         sync.RWMutex
+	knownHosts map[string]struct{}
+	cache      map[string]cacheEntry
 }
 
-// NewClient creates a new scraper Client with connection pooling and caching.
+// NewClient creates a new scraper Client with connection pooling, caching, and multi-domain failover.
 func NewClient() *Client {
 	tr := &http.Transport{
 		MaxIdleConns:        32,
@@ -46,31 +66,42 @@ func NewClient() *Client {
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 	}
-	return &Client{
+	c := &Client{
 		httpClient: &http.Client{
 			Transport: tr,
 			Timeout:   25 * time.Second,
 		},
-		baseURL: BaseURL,
-		cdnURL:  CDNBaseURL,
-		cache:   make(map[string]cacheEntry),
+		baseURL:       BaseURL,
+		fallbackBases: []string{BaseURL, FallbackBaseURL},
+		dynamicURL:    DynamicRedirectURL,
+		cdnURL:        CDNBaseURL,
+		knownHosts:    make(map[string]struct{}),
+		cache:         make(map[string]cacheEntry),
 	}
+	c.recordKnownHost(BaseURL)
+	c.recordKnownHost(FallbackBaseURL)
+	return c
 }
 
 // FetchBytes retrieves raw response bytes with optional TTL caching.
 func (c *Client) FetchBytes(ctx context.Context, rawURL string, ttl time.Duration, accept string) ([]byte, int, error) {
+	body, status, _, err := c.fetchBytesWithFinalURL(ctx, rawURL, ttl, accept)
+	return body, status, err
+}
+
+func (c *Client) fetchBytesWithFinalURL(ctx context.Context, rawURL string, ttl time.Duration, accept string) ([]byte, int, string, error) {
 	if ttl > 0 {
 		c.mu.RLock()
 		ent, ok := c.cache[rawURL]
 		c.mu.RUnlock()
 		if ok && time.Now().Before(ent.expiresAt) {
-			return ent.data, http.StatusOK, nil
+			return ent.data, http.StatusOK, rawURL, nil
 		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
@@ -82,30 +113,35 @@ func (c *Client) FetchBytes(ctx context.Context, rawURL string, ttl time.Duratio
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	defer resp.Body.Close()
+
+	finalURL := rawURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
 
 	// Limit body read to 8MB to avoid memory spikes.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, resp.StatusCode, finalURL, err
 	}
 
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return body, resp.StatusCode, ErrGeoBlocked
+		return body, resp.StatusCode, finalURL, ErrGeoBlocked
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		bodyStr := string(body)
 		if strings.Contains(bodyStr, "محدود به IP ایران") || strings.Contains(bodyStr, "Download unavailable") {
-			return body, resp.StatusCode, ErrGeoBlocked
+			return body, resp.StatusCode, finalURL, ErrGeoBlocked
 		}
-		return body, resp.StatusCode, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
+		return body, resp.StatusCode, finalURL, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
 
 	bodyStr := string(body)
 	if strings.Contains(bodyStr, "محدود به IP ایران") && strings.Contains(bodyStr, "Download unavailable") {
-		return body, resp.StatusCode, ErrGeoBlocked
+		return body, resp.StatusCode, finalURL, ErrGeoBlocked
 	}
 
 	if ttl > 0 {
@@ -116,7 +152,7 @@ func (c *Client) FetchBytes(ctx context.Context, rawURL string, ttl time.Duratio
 		}
 		c.mu.Unlock()
 	}
-	return body, resp.StatusCode, nil
+	return body, resp.StatusCode, finalURL, nil
 }
 
 // ClearCache clears all cached HTML and search responses.
@@ -126,7 +162,7 @@ func (c *Client) ClearCache() {
 	c.mu.Unlock()
 }
 
-// ResolvePageURL resolves a relative site path against BaseURL.
+// ResolvePageURL resolves a relative site path against the currently active base URL.
 func (c *Client) ResolvePageURL(raw string) string {
 	raw = strings.TrimSpace(html.UnescapeString(raw))
 	if raw == "" {
@@ -138,9 +174,10 @@ func (c *Client) ResolvePageURL(raw string) string {
 	if strings.HasPrefix(raw, "//") {
 		return "https:" + raw
 	}
-	u, err := url.Parse(c.baseURL)
+	base := c.ActiveBaseURL()
+	u, err := url.Parse(base)
 	if err != nil {
-		return c.baseURL + "/" + strings.TrimLeft(raw, "/")
+		return base + "/" + strings.TrimLeft(raw, "/")
 	}
 	ref, err := url.Parse(raw)
 	if err != nil {
@@ -164,10 +201,11 @@ func (c *Client) ResolveImageURL(raw string) string {
 	if strings.HasPrefix(raw, "/wp-content/") {
 		return c.cdnURL + raw
 	}
+	base := c.ActiveBaseURL()
 	if strings.HasPrefix(raw, "/") {
-		return c.baseURL + raw
+		return base + raw
 	}
-	return c.baseURL + "/" + raw
+	return base + "/" + raw
 }
 
 var (

@@ -51,12 +51,24 @@ func (c *Client) Search(ctx context.Context, query string) ([]model.SearchItem, 
 	if query == "" {
 		return nil, nil
 	}
-	endpoint := fmt.Sprintf("%s/quick-search?q=%s&sort=modified_at%%3Adesc", c.baseURL, url.QueryEscape(query))
-	body, _, err := c.FetchBytes(ctx, endpoint, 2*time.Minute, "application/json, text/plain, */*")
+	pathAndQuery := fmt.Sprintf("/quick-search?q=%s&sort=modified_at%%3Adesc", url.QueryEscape(query))
+	body, _, err := c.fetchSiteWithFailover(ctx, pathAndQuery, 2*time.Minute, "application/json, text/plain, */*", isValidSearchJSON)
 	if err != nil {
 		return nil, err
 	}
 	return c.ParseSearchJSON(body)
+}
+
+func isValidSearchJSON(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return true
+	}
+	if trimmed[0] != '[' {
+		return false
+	}
+	var hits []rawSearchHit
+	return json.Unmarshal(trimmed, &hits) == nil
 }
 
 // ParseSearchJSON decodes the Meilisearch-backed quick-search JSON array.

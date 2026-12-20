@@ -171,7 +171,7 @@ func (ic *ImageCache) loadOrFetch(rawURL string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", scraper.UserAgent)
-	req.Header.Set("Referer", scraper.BaseURL+"/")
+	req.Header.Set("Referer", scraper.ActiveBaseURL()+"/")
 
 	resp, err := ic.httpClient.Do(req)
 	if err != nil {
