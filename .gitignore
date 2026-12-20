@@ -13,5 +13,6 @@ android/app/build/
 android/app/libs/*.aar
 android/app/src/main/res/font/*.ttf
 android/app/src/main/res/drawable/ic_launcher_watchit.png
+android/app/src/main/res/drawable/ic_brand_watchit.png
 *.keystore
 *.jks

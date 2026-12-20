@@ -64,6 +64,7 @@ jobs:
           mkdir -p android/app/src/main/res/drawable
           go run ./tools/genicon
           cp assets/watchit.png android/app/src/main/res/drawable/ic_launcher_watchit.png
+          cp internal/app/brand_logo.png android/app/src/main/res/drawable/ic_brand_watchit.png
           rm -rf assets
 
       - name: Build signed release APK
@@ -168,15 +169,16 @@ jobs:
         run: |
           go run ./tools/genicon
           mkdir -p build_icon.iconset
-          sips -z 16 16     assets/watchit.png --out build_icon.iconset/icon_16x16.png
-          sips -z 32 32     assets/watchit.png --out build_icon.iconset/icon_16x16@2x.png
-          sips -z 32 32     assets/watchit.png --out build_icon.iconset/icon_32x32.png
-          sips -z 64 64     assets/watchit.png --out build_icon.iconset/icon_32x32@2x.png
-          sips -z 128 128   assets/watchit.png --out build_icon.iconset/icon_128x128.png
-          sips -z 256 256   assets/watchit.png --out build_icon.iconset/icon_128x128@2x.png
-          sips -z 256 256   assets/watchit.png --out build_icon.iconset/icon_256x256.png
-          sips -z 512 512   assets/watchit.png --out build_icon.iconset/icon_256x256@2x.png
-          sips -z 512 512   assets/watchit.png --out build_icon.iconset/icon_512x512.png
+          sips -z 16 16     assets/watchit_macos.png --out build_icon.iconset/icon_16x16.png
+          sips -z 32 32     assets/watchit_macos.png --out build_icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/watchit_macos.png --out build_icon.iconset/icon_32x32.png
+          sips -z 64 64     assets/watchit_macos.png --out build_icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/watchit_macos.png --out build_icon.iconset/icon_128x128.png
+          sips -z 256 256   assets/watchit_macos.png --out build_icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/watchit_macos.png --out build_icon.iconset/icon_256x256.png
+          sips -z 512 512   assets/watchit_macos.png --out build_icon.iconset/icon_256x256@2x.png
+          sips -z 512 512   assets/watchit_macos.png --out build_icon.iconset/icon_512x512.png
+          sips -z 1024 1024 assets/watchit_macos.png --out build_icon.iconset/icon_512x512@2x.png
           iconutil -c icns build_icon.iconset -o dist/WatchIt.app/Contents/Resources/WatchIt.icns
           rm -rf build_icon.iconset assets
 

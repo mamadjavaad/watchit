@@ -1,6 +1,7 @@
 package com.watchit.cinema
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -397,17 +399,16 @@ fun WatchItHeaderBar(
 
         Spacer(Modifier.width(12.dp))
 
-        // Audiowide WATCHIT wordmark (Home button)
-        Text(
-            text = "WATCHIT",
-            color = if (preset.useGradient) Color.White else preset.accent,
-            fontFamily = AudiowideFontFamily,
-            fontSize = 18.sp,
-            letterSpacing = 1.6.sp,
+        // Sculpted Glass "W" emblem (Home button)
+        Image(
+            painter = painterResource(R.drawable.ic_brand_watchit),
+            contentDescription = "WatchIt",
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onLogoClick)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .border(1.dp, Color(0x4CB9C6FF), RoundedCornerShape(11.dp))
+                .clickable(onClick = onLogoClick),
         )
     }
 }
