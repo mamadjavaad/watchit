@@ -41,6 +41,7 @@ type Snapshot struct {
 	AudioIndex  int
 	SubTracks   []Track
 	SubIndex    int
+	SubOffset   float64
 	ActiveSub   string
 	VideoWidth  int
 	VideoHeight int
@@ -70,6 +71,7 @@ type Player struct {
 	audioIndex   int
 	subIndex     int
 	lastSubIndex int
+	subOffset    float64
 	maxWidth     int
 	errorMsg     string
 	glowR        float32
@@ -142,6 +144,7 @@ func (p *Player) Snapshot() Snapshot {
 	}
 	pos := p.position
 	subIdx := p.subIndex
+	subOff := p.subOffset
 	snap := Snapshot{
 		State:       p.state,
 		Title:       p.title,
@@ -155,6 +158,7 @@ func (p *Player) Snapshot() Snapshot {
 		AudioIndex:  p.audioIndex,
 		SubTracks:   subTracks,
 		SubIndex:    subIdx,
+		SubOffset:   subOff,
 		VideoWidth:  p.frameW,
 		VideoHeight: p.frameH,
 		ErrorMsg:    p.errorMsg,
@@ -165,7 +169,7 @@ func (p *Player) Snapshot() Snapshot {
 	p.mu.Unlock()
 
 	if subIdx >= 0 && subIdx < len(subTracks) && !IsBitmapSubCodec(subTracks[subIdx].Codec) {
-		snap.ActiveSub = p.activeSubtitleAt(pos)
+		snap.ActiveSub = p.activeSubtitleAt(pos - subOff)
 	}
 	return snap
 }
@@ -244,6 +248,7 @@ func (p *Player) OpenAt(mediaURL, title string, startSec float64) {
 	p.audioIndex = 0
 	p.subIndex = -1
 	p.lastSubIndex = -1
+	p.subOffset = 0
 	p.info = nil
 	p.errorMsg = ""
 	p.state = StateLoading
@@ -442,7 +447,40 @@ func (p *Player) ToggleSubtitles() bool {
 	return false
 }
 
-// SetSpeed changes playback speed (0.75 .. 2.0) and restarts stream from current position.
+// SetSubtitleOffset shifts displayed text subtitles in seconds (positive = later, negative = earlier).
+func (p *Player) SetSubtitleOffset(sec float64) {
+	if sec < -30.0 {
+		sec = -30.0
+	} else if sec > 30.0 {
+		sec = 30.0
+	}
+	if sec > -0.05 && sec < 0.05 {
+		sec = 0
+	}
+	p.mu.Lock()
+	p.subOffset = sec
+	p.mu.Unlock()
+	p.notifyState()
+}
+
+// AdjustSubtitleOffset shifts displayed text subtitles relative to the current offset.
+func (p *Player) AdjustSubtitleOffset(delta float64) {
+	p.mu.Lock()
+	next := p.subOffset + delta
+	if next < -30.0 {
+		next = -30.0
+	} else if next > 30.0 {
+		next = 30.0
+	}
+	if next > -0.05 && next < 0.05 {
+		next = 0
+	}
+	p.subOffset = next
+	p.mu.Unlock()
+	p.notifyState()
+}
+
+// SetSpeed changes playback speed (0.5 .. 2.0) and restarts stream from current position.
 func (p *Player) SetSpeed(speed float64) {
 	if speed < 0.5 {
 		speed = 0.5
@@ -809,9 +847,9 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 					return
 				}
 				p.subMu.Lock()
-				// Prune cues well in the past to keep slice bounded on long movies
+				// Prune cues well in the past (keep 60s window for live subtitle delay adjustments)
 				keepFrom := 0
-				for keepFrom < len(p.subCues) && p.subCues[keepFrom].End < curPos-10 {
+				for keepFrom < len(p.subCues) && p.subCues[keepFrom].End < curPos-60 {
 					keepFrom++
 				}
 				if keepFrom > 32 {

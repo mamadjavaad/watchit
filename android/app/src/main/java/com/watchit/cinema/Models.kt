@@ -173,6 +173,8 @@ data class HistoryEntry(
 data class AppSettings(
     val accentId: String = "midnight_indigo",
     val glowLevel: String = "cinema",
+    val subSize: Float = 1.0f,
+    val subColor: String = "white",
 )
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -469,13 +471,21 @@ object WatchItCore {
 
     suspend fun getSettings(): AppSettings = withContext(Dispatchers.IO) {
         val obj = JSONObject(Mobilecore.getSettingsJSON())
+        val rawSize = obj.optDouble("sub_size", 1.0).toFloat()
+        val safeSize = if (rawSize in 0.70f..1.75f) rawSize else 1.0f
         AppSettings(
             accentId = obj.optString("accent_id", "midnight_indigo"),
             glowLevel = obj.optString("glow_level", "cinema"),
+            subSize = safeSize,
+            subColor = obj.optString("sub_color", "white").ifBlank { "white" },
         )
     }
 
     suspend fun saveSettings(s: AppSettings) = withContext(Dispatchers.IO) {
         Mobilecore.saveSettingsJSON(s.accentId, s.glowLevel)
+    }
+
+    suspend fun saveSubtitleSettings(subSize: Float, subColor: String) = withContext(Dispatchers.IO) {
+        Mobilecore.saveSubtitleSettingsJSON(subSize.toDouble(), subColor)
     }
 }

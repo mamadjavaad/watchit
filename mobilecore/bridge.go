@@ -504,9 +504,10 @@ func GetSettingsJSON() string {
 	return string(raw)
 }
 
-// SaveSettingsJSON validates and persists theme accent ID and glow level.
+// SaveSettingsJSON validates and persists theme accent ID and glow level without wiping subtitle settings.
 func SaveSettingsJSON(accentID, glowLevel string) error {
 	def := settings.Default()
+	cur := settings.Load()
 	if accentID == "" {
 		accentID = def.AccentID
 	}
@@ -515,8 +516,24 @@ func SaveSettingsJSON(accentID, glowLevel string) error {
 	default:
 		glowLevel = def.GlowLevel
 	}
-	return settings.Save(settings.Settings{
-		AccentID:  accentID,
-		GlowLevel: glowLevel,
-	})
+	cur.AccentID = accentID
+	cur.GlowLevel = glowLevel
+	return settings.Save(cur)
+}
+
+// SaveSubtitleSettingsJSON validates and persists subtitle size and color without wiping theme settings.
+func SaveSubtitleSettingsJSON(subSize float64, subColor string) error {
+	def := settings.Default()
+	cur := settings.Load()
+	if subSize < 0.70 || subSize > 1.75 {
+		subSize = float64(def.SubSize)
+	}
+	switch subColor {
+	case "white", "yellow", "cyan", "green", "orange":
+	default:
+		subColor = def.SubColor
+	}
+	cur.SubSize = float32(subSize)
+	cur.SubColor = subColor
+	return settings.Save(cur)
 }

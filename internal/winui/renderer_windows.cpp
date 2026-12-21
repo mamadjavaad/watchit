@@ -65,7 +65,8 @@ static int                     g_clientH    = 780;
 static float                   g_dpiScale   = 1.0f;
 static bool                    g_fullscreen = false;
 static WINDOWPLACEMENT         g_prevPlace  = {sizeof(WINDOWPLACEMENT)};
-static bool                    g_handCursor = false;
+static bool                    g_handCursor   = false;
+static bool                    g_cursorHidden = false;
 static bool                    g_animActive = false;
 
 static HCURSOR                 g_curArrow   = NULL;
@@ -379,7 +380,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
-            SetCursor(g_handCursor ? g_curHand : g_curArrow);
+            SetCursor(g_cursorHidden ? NULL : (g_handCursor ? g_curHand : g_curArrow));
             return TRUE;
         }
         break;
@@ -612,12 +613,27 @@ void wi_set_cursor_hand(int hand) {
     bool want = hand != 0;
     if (want == g_handCursor) return;
     g_handCursor = want;
-    if (g_hwnd) {
+    if (g_hwnd && !g_cursorHidden) {
         POINT pt;
         if (GetCursorPos(&pt) && WindowFromPoint(pt) == g_hwnd) {
             LRESULT ht = SendMessageW(g_hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
             if (ht == HTCLIENT) {
                 SetCursor(g_handCursor ? g_curHand : g_curArrow);
+            }
+        }
+    }
+}
+
+void wi_set_cursor_hidden(int hidden) {
+    bool want = hidden != 0;
+    if (want == g_cursorHidden) return;
+    g_cursorHidden = want;
+    if (g_hwnd) {
+        POINT pt;
+        if (GetCursorPos(&pt) && WindowFromPoint(pt) == g_hwnd) {
+            LRESULT ht = SendMessageW(g_hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
+            if (ht == HTCLIENT) {
+                SetCursor(g_cursorHidden ? NULL : (g_handCursor ? g_curHand : g_curArrow));
             }
         }
     }

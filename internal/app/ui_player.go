@@ -118,8 +118,10 @@ func (a *App) renderPlayer() {
 		a.trackMenuOpen ||
 		a.qualityMenuOpen ||
 		time.Now().Before(a.osdVisibleUntil) ||
-		a.draggingSeek || a.draggingVol ||
-		a.pointerY > h-120 || a.pointerY < 72
+		a.draggingSeek || a.draggingVol
+
+	hideCursor := !showOSD && snap.State == player.StatePlaying && !a.quickPlayLoading && a.quickPlayErr == ""
+	winui.SetCursorHidden(hideCursor)
 
 	if snap.ActiveSub != "" {
 		a.renderSubtitleOverlay(snap.ActiveSub, w, h, showOSD)
@@ -331,13 +333,40 @@ func (a *App) renderPlayer() {
 	}
 }
 
-func (a *App) renderSubtitleOverlay(text string, w, h float32, showOSD bool) {
-	fontSize := float32(22)
-	if w < 700 {
-		fontSize = 18
-	} else if winui.IsFullscreen() || w >= 1600 {
-		fontSize = 26
+type subColorOption struct {
+	id    string
+	color winui.Color
+}
+
+var subtitleColorOptions = []subColorOption{
+	{id: "white", color: winui.RGBA(255, 255, 255, 0.98)},
+	{id: "yellow", color: winui.RGBA(255, 216, 77, 0.98)},
+	{id: "cyan", color: winui.RGBA(103, 232, 249, 0.98)},
+	{id: "green", color: winui.RGBA(134, 239, 172, 0.98)},
+	{id: "orange", color: winui.RGBA(253, 186, 116, 0.98)},
+}
+
+func subtitleColorFromID(id string) winui.Color {
+	for _, opt := range subtitleColorOptions {
+		if opt.id == id {
+			return opt.color
+		}
 	}
+	return subtitleColorOptions[0].color
+}
+
+func (a *App) renderSubtitleOverlay(text string, w, h float32, showOSD bool) {
+	baseSize := float32(22)
+	if w < 700 {
+		baseSize = 18
+	} else if winui.IsFullscreen() || w >= 1600 {
+		baseSize = 26
+	}
+	subScale := a.settings.SubSize
+	if subScale < 0.70 || subScale > 1.75 {
+		subScale = 1.0
+	}
+	fontSize := baseSize * subScale
 	maxTextW := w - 120
 	if maxTextW > 960 {
 		maxTextW = 960
@@ -386,7 +415,7 @@ func (a *App) renderSubtitleOverlay(text string, w, h float32, showOSD bool) {
 	textR := winui.Rect{X: boxX + padX, Y: boxY + padY, W: maxLineW, H: textH + 2}
 	shadowR := winui.Rect{X: textR.X, Y: textR.Y + 1.5, W: textR.W, H: textR.H}
 	winui.DrawText(text, shadowR, fontSize, 600, winui.RGBA(0, 0, 0, 0.88), winui.AlignCenter, winui.VAlignCenter, true, true)
-	winui.DrawText(text, textR, fontSize, 600, winui.RGBA(255, 255, 255, 0.98), winui.AlignCenter, winui.VAlignCenter, true, true)
+	winui.DrawText(text, textR, fontSize, 600, subtitleColorFromID(a.settings.SubColor), winui.AlignCenter, winui.VAlignCenter, true, true)
 }
 
 func formatTrackLabel(trk player.Track, prefix string, idx int) string {
@@ -406,11 +435,11 @@ func formatTrackLabel(trk player.Track, prefix string, idx int) string {
 
 func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapshot) {
 	accent := a.theme.Preset.Accent
-	popW := float32(280)
+	popW := float32(316)
 	if float32(a.width)-32 < popW {
 		popW = float32(a.width) - 32
 	}
-	speeds := []float64{0.75, 1.0, 1.25, 1.5, 2.0}
+	speeds := []float64{0.5, 0.75, 1.0, 1.25, 1.5, 2.0}
 
 	subList := snap.SubTracks
 	if len(subList) > 6 {
@@ -430,7 +459,13 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 		audioRows = 1
 	}
 
-	popH := float32(36) + float32(subRows)*32 + float32(44) + float32(audioRows)*32 + float32(68)
+	const tabBarH = float32(42)
+	var popH float32
+	if a.trackMenuTab == 1 {
+		popH = tabBarH + 286
+	} else {
+		popH = tabBarH + float32(36) + float32(subRows)*32 + float32(44) + float32(audioRows)*32 + float32(68)
+	}
 	popX := rightEdgeX - popW
 	if popX+popW > float32(a.width)-16 {
 		popX = float32(a.width) - 16 - popW
@@ -448,9 +483,150 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	winui.StrokeRoundedRect(popR, 14, 1.0, ColBorderHi)
 	a.registerHit("pl:pop", popR, false, func(_, _ float32) {})
 
-	y := popY + 14
+	// Compact 2-Tab Switcher
+	tabW := (popW - 28) * 0.5
+	tabTrackR := winui.Rect{X: popX + 14 + tabW + 4, Y: popY + 12, W: tabW - 2, H: 28}
+	tabSubR := winui.Rect{X: popX + 14, Y: popY + 12, W: tabW - 2, H: 28}
+	a.drawPillButton(tabTrackR, "صدا و زیرنویس", -1, 11.5, a.getHover("pl:pop:tab0"), a.trackMenuTab == 0, accent)
+	a.drawPillButton(tabSubR, "تنظیمات زیرنویس", -1, 11.5, a.getHover("pl:pop:tab1"), a.trackMenuTab == 1, accent)
+	a.registerHit("pl:pop:tab0", tabTrackR, true, func(_, _ float32) {
+		a.trackMenuTab = 0
+	})
+	a.registerHit("pl:pop:tab1", tabSubR, true, func(_, _ float32) {
+		a.trackMenuTab = 1
+	})
 
-	// 1. SUBTITLES section
+	y := popY + tabBarH + 10
+	winui.FillRect(winui.Rect{X: popX + 14, Y: y - 4, W: popW - 28, H: 1}, ColBorder)
+	y += 8
+
+	if a.trackMenuTab == 1 {
+		// 1. Subtitle Size
+		szHdr := "سایز زیرنویس"
+		winui.DrawText(szHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(szHdr), winui.VAlignCenter, false, true)
+		y += 24
+		curSz := a.settings.SubSize
+		if curSz < 0.70 || curSz > 1.75 {
+			curSz = 1.0
+		}
+		btnSzW := float32(44)
+		valW := popW - 32 - btnSzW*2 - 16
+		minusR := winui.Rect{X: popX + 16, Y: y, W: btnSzW, H: 30}
+		valR := winui.Rect{X: minusR.X + btnSzW + 8, Y: y, W: valW, H: 30}
+		plusR := winui.Rect{X: valR.X + valW + 8, Y: y, W: btnSzW, H: 30}
+		a.drawPillButton(minusR, "−", -1, 16, a.getHover("pl:sub:sz-"), false, accent)
+		a.drawPillButton(valR, fmt.Sprintf("%d%%", int(curSz*100+0.5)), -1, 12.5, a.getHover("pl:sub:sz0"), false, accent)
+		a.drawPillButton(plusR, "+", -1, 16, a.getHover("pl:sub:sz+"), false, accent)
+		a.registerHit("pl:sub:sz-", minusR, true, func(_, _ float32) {
+			next := curSz - 0.10
+			if next < 0.70 {
+				next = 0.70
+			}
+			s := a.settings
+			s.SubSize = float32(int(next*100+0.5)) / 100.0
+			a.applySettings(s)
+		})
+		a.registerHit("pl:sub:sz0", valR, true, func(_, _ float32) {
+			s := a.settings
+			s.SubSize = 1.0
+			a.applySettings(s)
+		})
+		a.registerHit("pl:sub:sz+", plusR, true, func(_, _ float32) {
+			next := curSz + 0.10
+			if next > 1.70 {
+				next = 1.70
+			}
+			s := a.settings
+			s.SubSize = float32(int(next*100+0.5)) / 100.0
+			a.applySettings(s)
+		})
+		y += 42
+
+		// 2. Subtitle Color Swatches
+		colHdr := "رنگ زیرنویس"
+		winui.DrawText(colHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(colHdr), winui.VAlignCenter, false, true)
+		y += 26
+		swSz := float32(30)
+		gap := (popW - 32 - float32(len(subtitleColorOptions))*swSz) / float32(len(subtitleColorOptions)-1)
+		if gap > 18 {
+			gap = 18
+		}
+		totalSwW := float32(len(subtitleColorOptions))*swSz + float32(len(subtitleColorOptions)-1)*gap
+		sx := popX + (popW-totalSwW)*0.5
+		curCol := a.settings.SubColor
+		if curCol == "" {
+			curCol = "white"
+		}
+		for _, opt := range subtitleColorOptions {
+			swR := winui.Rect{X: sx, Y: y, W: swSz, H: swSz}
+			swCX := swR.X + swSz*0.5
+			swCY := swR.Y + swSz*0.5
+			active := opt.id == curCol
+			hov := a.getHover("pl:sub:col:" + opt.id)
+			if active || hov > 0.05 {
+				ringCol := accent.WithAlpha(0.95)
+				if !active {
+					ringCol = ColBorderHi
+				}
+				winui.FillCircle(swCX, swCY, swSz*0.5+3, ringCol)
+			}
+			winui.FillCircle(swCX, swCY, swSz*0.5-1, opt.color)
+			if active {
+				winui.DrawIcon(winui.IconCheck, swCX, swCY, 12, 2.2, winui.RGBA(15, 15, 20, 0.92))
+			}
+			id := opt.id
+			a.registerHit("pl:sub:col:"+id, swR, true, func(_, _ float32) {
+				s := a.settings
+				s.SubColor = id
+				a.applySettings(s)
+			})
+			sx += swSz + gap
+		}
+		y += 44
+
+		// 3. Subtitle Timing Offset
+		tmHdr := "زمان‌بندی زیرنویس (G / H)"
+		winui.DrawText(tmHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11.5, 700, ColTextMuted, alignRightEdge(tmHdr), winui.VAlignCenter, false, true)
+		y += 24
+		tmBtnW := float32(62)
+		tmValW := popW - 32 - tmBtnW*2 - 16
+		tmMinusR := winui.Rect{X: popX + 16, Y: y, W: tmBtnW, H: 30}
+		tmValR := winui.Rect{X: tmMinusR.X + tmBtnW + 8, Y: y, W: tmValW, H: 30}
+		tmPlusR := winui.Rect{X: tmValR.X + tmValW + 8, Y: y, W: tmBtnW, H: 30}
+		a.drawPillButton(tmMinusR, "−0.5s", -1, 11.5, a.getHover("pl:sub:tm-"), false, accent)
+		a.drawPillButton(tmValR, fmt.Sprintf("%+.1fs", snap.SubOffset), -1, 12.5, a.getHover("pl:sub:tm0"), false, accent)
+		a.drawPillButton(tmPlusR, "+0.5s", -1, 11.5, a.getHover("pl:sub:tm+"), false, accent)
+		a.registerHit("pl:sub:tm-", tmMinusR, true, func(_, _ float32) {
+			a.player.AdjustSubtitleOffset(-0.5)
+		})
+		a.registerHit("pl:sub:tm0", tmValR, true, func(_, _ float32) {
+			a.player.SetSubtitleOffset(0)
+		})
+		a.registerHit("pl:sub:tm+", tmPlusR, true, func(_, _ float32) {
+			a.player.AdjustSubtitleOffset(0.5)
+		})
+		y += 42
+
+		// 4. Playback Speed (also available here for quick access)
+		winui.FillRect(winui.Rect{X: popX + 16, Y: y - 4, W: popW - 32, H: 1}, ColBorder)
+		y += 6
+		spdHdr := "سرعت پخش"
+		winui.DrawText(spdHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 16}, 11, 700, ColTextMuted, alignRightEdge(spdHdr), winui.VAlignCenter, false, true)
+		y += 22
+		segW := (popW - 32 - float32(len(speeds)-1)*5) / float32(len(speeds))
+		for i, s := range speeds {
+			sr := winui.Rect{X: popX + 16 + float32(i)*(segW+5), Y: y, W: segW, H: 26}
+			active := absf(s-snap.Speed) < 0.04
+			a.drawPillButton(sr, fmt.Sprintf("%.2gx", s), -1, 11, a.getHover(fmt.Sprintf("pl:pop:spd2:%d", i)), active, accent)
+			spd := s
+			a.registerHit(fmt.Sprintf("pl:pop:spd2:%d", i), sr, true, func(_, _ float32) {
+				a.player.SetSpeed(spd)
+			})
+		}
+		return
+	}
+
+	// Tab 0: SUBTITLES section
 	subHdr := "زیرنویس (C)"
 	winui.DrawText(subHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, alignRightEdge(subHdr), winui.VAlignCenter, false, true)
 	y += 22
@@ -554,11 +730,11 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	winui.DrawText(spdHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 16}, 11, 700, ColTextMuted, alignRightEdge(spdHdr), winui.VAlignCenter, false, true)
 	y += 22
 
-	segW := (popW - 32 - float32(len(speeds)-1)*6) / float32(len(speeds))
+	segW := (popW - 32 - float32(len(speeds)-1)*5) / float32(len(speeds))
 	for i, s := range speeds {
-		sr := winui.Rect{X: popX + 16 + float32(i)*(segW+6), Y: y, W: segW, H: 26}
+		sr := winui.Rect{X: popX + 16 + float32(i)*(segW+5), Y: y, W: segW, H: 26}
 		active := absf(s-snap.Speed) < 0.04
-		a.drawPillButton(sr, fmt.Sprintf("%.2gx", s), -1, 11.5, a.getHover(fmt.Sprintf("pl:pop:spd:%d", i)), active, accent)
+		a.drawPillButton(sr, fmt.Sprintf("%.2gx", s), -1, 11, a.getHover(fmt.Sprintf("pl:pop:spd:%d", i)), active, accent)
 		spd := s
 		a.registerHit(fmt.Sprintf("pl:pop:spd:%d", i), sr, true, func(_, _ float32) {
 			a.player.SetSpeed(spd)

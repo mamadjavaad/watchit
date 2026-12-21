@@ -10,13 +10,15 @@ func TestSettingsRoundTrip(t *testing.T) {
 
 	// Missing file returns defaults
 	def := loadFromPath(path)
-	if def.AccentID != DefaultAccentID || def.GlowLevel != DefaultGlowLevel {
+	if def.AccentID != DefaultAccentID || def.GlowLevel != DefaultGlowLevel || def.SubSize != DefaultSubSize || def.SubColor != DefaultSubColor {
 		t.Fatalf("expected defaults, got %+v", def)
 	}
 
 	want := Settings{
 		AccentID:  "fluent_azure",
 		GlowLevel: "vivid",
+		SubSize:   1.2,
+		SubColor:  "yellow",
 	}
 	if err := saveToPath(path, want); err != nil {
 		t.Fatalf("saveToPath failed: %v", err)

@@ -170,6 +170,15 @@ func SetCursorHand(hand bool) {
 	}
 }
 
+// SetCursorHidden hides or shows the OS mouse cursor inside the window client area.
+func SetCursorHidden(hidden bool) {
+	if hidden {
+		C.wi_set_cursor_hidden(1)
+	} else {
+		C.wi_set_cursor_hidden(0)
+	}
+}
+
 // Quit closes the window cleanly.
 func Quit() {
 	C.wi_quit()

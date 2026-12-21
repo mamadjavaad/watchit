@@ -16,6 +16,7 @@ void wi_set_anim_timer(int enable);
 void wi_toggle_fullscreen(void);
 int  wi_is_fullscreen(void);
 void wi_set_cursor_hand(int hand);
+void wi_set_cursor_hidden(int hidden);
 float wi_get_dpi_scale(void);
 void wi_quit(void);
 

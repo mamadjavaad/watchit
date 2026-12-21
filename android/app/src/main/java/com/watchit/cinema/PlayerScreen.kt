@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,6 +93,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -99,6 +101,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -124,6 +127,16 @@ private data class TrackOption(
     val selected: Boolean,
 )
 
+private data class SubColorSwatch(val id: String, val color: Color, val androidColor: Int)
+
+private val SubtitleSwatches = listOf(
+    SubColorSwatch("white", Color(0xFFFFFFFF), AndroidColor.WHITE),
+    SubColorSwatch("yellow", Color(0xFFFFD84D), AndroidColor.rgb(255, 216, 77)),
+    SubColorSwatch("cyan", Color(0xFF67E8F9), AndroidColor.rgb(103, 232, 249)),
+    SubColorSwatch("green", Color(0xFF86EFAC), AndroidColor.rgb(134, 239, 172)),
+    SubColorSwatch("orange", Color(0xFFFDBA74), AndroidColor.rgb(253, 186, 116)),
+)
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -131,6 +144,8 @@ fun PlayerScreen(
     quickPlayLoading: Boolean,
     quickPlayError: String?,
     theme: ThemeState,
+    settings: AppSettings,
+    onUpdateSubSettings: (Float, String) -> Unit,
     onRetryQuickPlay: () -> Unit,
     onOpenDetailFromError: (String) -> Unit,
     onHistorySync: (HistoryEntry) -> Unit,
@@ -166,6 +181,11 @@ fun PlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var speed by remember { mutableFloatStateOf(1.0f) }
+    var subSize by remember(settings.subSize) { mutableFloatStateOf(settings.subSize.coerceIn(0.70f, 1.70f)) }
+    var subColor by remember(settings.subColor) { mutableStateOf(settings.subColor.ifBlank { "white" }) }
+    var subDelayMs by remember { mutableLongStateOf(0L) }
+    var delayedCueText by remember { mutableStateOf("") }
+    var delayJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     var subTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
@@ -281,6 +301,21 @@ fun PlayerScreen(
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 playbackError = error.localizedMessage ?: "خطا در پخش ویدیو (ممکن است فیلترشکن روشن باشد)"
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                val txt = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.joinToString("\n")
+                val delayNow = subDelayMs
+                if (delayNow <= 0L) {
+                    delayJob?.cancel()
+                    delayedCueText = ""
+                    return
+                }
+                val job = scope.launch {
+                    delay(delayNow)
+                    delayedCueText = txt
+                }
+                delayJob = job
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -441,9 +476,10 @@ fun PlayerScreen(
                             player = exoPlayer
                             subtitleView?.apply {
                                 val tf = ResourcesCompat.getFont(ctx, R.font.vazirmatn_semibold)
+                                val swatch = SubtitleSwatches.firstOrNull { it.id == subColor } ?: SubtitleSwatches.first()
                                 setStyle(
                                     CaptionStyleCompat(
-                                        AndroidColor.WHITE,
+                                        swatch.androidColor,
                                         AndroidColor.argb(184, 0, 0, 0),
                                         AndroidColor.TRANSPARENT,
                                         CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
@@ -453,11 +489,54 @@ fun PlayerScreen(
                                 )
                                 setApplyEmbeddedStyles(false)
                                 setApplyEmbeddedFontSizes(false)
+                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subSize)
                             }
+                        }
+                    },
+                    update = { pv ->
+                        val tf = ResourcesCompat.getFont(pv.context, R.font.vazirmatn_semibold)
+                        val swatch = SubtitleSwatches.firstOrNull { it.id == subColor } ?: SubtitleSwatches.first()
+                        pv.subtitleView?.apply {
+                            visibility = if (subDelayMs > 0L) View.INVISIBLE else View.VISIBLE
+                            setStyle(
+                                CaptionStyleCompat(
+                                    swatch.androidColor,
+                                    AndroidColor.argb(184, 0, 0, 0),
+                                    AndroidColor.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                    AndroidColor.BLACK,
+                                    tf,
+                                )
+                            )
+                            setApplyEmbeddedStyles(false)
+                            setApplyEmbeddedFontSizes(false)
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subSize)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                if (subDelayMs > 0L && delayedCueText.isNotBlank()) {
+                    val swatch = SubtitleSwatches.firstOrNull { it.id == subColor } ?: SubtitleSwatches.first()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 24.dp)
+                            .padding(bottom = if (showOsd || !isPlaying) 108.dp else 28.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xB8000000))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = delayedCueText,
+                            color = swatch.color,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = (18f * subSize).sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
 
             if (quickPlayLoading || (isBuffering && playbackError == null && quickPlayError == null)) {
@@ -890,11 +969,150 @@ fun PlayerScreen(
                                     }
 
                                     item {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("تنظیمات زیرنویس", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Spacer(Modifier.height(6.dp))
+
+                                        // Size control
+                                        Text("سایز", color = ColTextDim, fontFamily = VazirmatnFontFamily, fontSize = 11.sp)
                                         Spacer(Modifier.height(4.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(46.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x1EFFFFFF))
+                                                    .clickable {
+                                                        val next = ((subSize - 0.10f).coerceIn(0.70f, 1.70f) * 100).toInt() / 100f
+                                                        subSize = next
+                                                        onUpdateSubSettings(next, subColor)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("−", color = ColText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x14FFFFFF))
+                                                    .clickable {
+                                                        subSize = 1.0f
+                                                        onUpdateSubSettings(1.0f, subColor)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("${(subSize * 100).toInt()}%", color = ColText, fontFamily = VazirmatnFontFamily, fontSize = 12.5.sp)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(46.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x1EFFFFFF))
+                                                    .clickable {
+                                                        val next = ((subSize + 0.10f).coerceIn(0.70f, 1.70f) * 100).toInt() / 100f
+                                                        subSize = next
+                                                        onUpdateSubSettings(next, subColor)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("+", color = ColText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(10.dp))
+
+                                        // Color swatches
+                                        Text("رنگ", color = ColTextDim, fontFamily = VazirmatnFontFamily, fontSize = 11.sp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                        ) {
+                                            SubtitleSwatches.forEach { sw ->
+                                                val active = subColor == sw.id
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .border(
+                                                            width = if (active) 2.5.dp else 1.dp,
+                                                            color = if (active) preset.accent else ColBorderHi,
+                                                            shape = CircleShape,
+                                                        )
+                                                        .background(sw.color, CircleShape)
+                                                        .clickable {
+                                                            subColor = sw.id
+                                                            onUpdateSubSettings(subSize, sw.id)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (active) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xE60F0F14), modifier = Modifier.size(15.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(10.dp))
+
+                                        // Timing delay (0..10s)
+                                        Text("تاخیر زمان‌بندی زیرنویس", color = ColTextDim, fontFamily = VazirmatnFontFamily, fontSize = 11.sp)
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(62.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x1EFFFFFF))
+                                                    .clickable {
+                                                        subDelayMs = (subDelayMs - 500L).coerceIn(0L, 10_000L)
+                                                        if (subDelayMs == 0L) delayedCueText = ""
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("−0.5s", color = ColText, fontSize = 11.5.sp)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x14FFFFFF))
+                                                    .clickable {
+                                                        subDelayMs = 0L
+                                                        delayedCueText = ""
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(String.format("+%.1fs", subDelayMs / 1000.0), color = ColText, fontSize = 12.5.sp)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(62.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x1EFFFFFF))
+                                                    .clickable {
+                                                        subDelayMs = (subDelayMs + 500L).coerceIn(0L, 10_000L)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("+0.5s", color = ColText, fontSize = 11.5.sp)
+                                            }
+                                        }
+                                    }
+
+                                    item {
+                                        Spacer(Modifier.height(6.dp))
                                         Text("سرعت پخش", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         Spacer(Modifier.height(6.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { sp ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { sp ->
                                                 val active = kotlin.math.abs(speed - sp) < 0.02f
                                                 Box(
                                                     modifier = Modifier
@@ -908,7 +1126,7 @@ fun PlayerScreen(
                                                         },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Text("${sp}x", color = ColText, fontSize = 11.sp)
+                                                    Text("${sp}x", color = ColText, fontSize = 10.5.sp)
                                                 }
                                             }
                                         }

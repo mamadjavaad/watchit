@@ -293,6 +293,11 @@ class MainActivity : ComponentActivity() {
                                         quickPlayLoading = quickPlayLoading,
                                         quickPlayError = quickPlayError,
                                         theme = theme,
+                                        settings = appSettings,
+                                        onUpdateSubSettings = { sz, col ->
+                                            appSettings = appSettings.copy(subSize = sz, subColor = col)
+                                            scope.launch { WatchItCore.saveSubtitleSettings(sz, col) }
+                                        },
                                         onRetryQuickPlay = {
                                             startQuickPlay(currentRoute.launch.pageUrl, currentRoute.launch.title)
                                         },

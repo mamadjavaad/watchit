@@ -151,6 +151,7 @@ type App struct {
 	draggingSeek    bool
 	draggingVol     bool
 	trackMenuOpen   bool
+	trackMenuTab    int
 	osdVisibleUntil time.Time
 
 	// Continue Watching persistence
@@ -220,6 +221,7 @@ func (a *App) applySettings(s settings.Settings) {
 }
 
 func (a *App) OnClose() {
+	winui.SetCursorHidden(false)
 	if a.searchTimer != nil {
 		a.searchTimer.Stop()
 	}
@@ -966,7 +968,9 @@ func (a *App) goBack() {
 		a.quickPlayErr = ""
 		a.quickPlayURL = ""
 		a.trackMenuOpen = false
+		a.trackMenuTab = 0
 		a.qualityMenuOpen = false
+		winui.SetCursorHidden(false)
 		if winui.IsFullscreen() {
 			winui.ToggleFullscreen()
 		}
@@ -1259,12 +1263,15 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 
 	switch a.view {
 	case ViewHome:
+		winui.SetCursorHidden(false)
 		a.renderHome()
 		a.renderHeader()
 	case ViewSearch:
+		winui.SetCursorHidden(false)
 		a.renderSearch()
 		a.renderHeader()
 	case ViewDetail:
+		winui.SetCursorHidden(false)
 		a.renderDetail()
 		a.renderDetailBackButton()
 	case ViewPlayer:
@@ -1320,12 +1327,18 @@ func (a *App) updateHoverAt(x, y float32) {
 }
 
 func (a *App) OnMouseMove(x, y float32) {
+	moved := math.Abs(float64(x-a.pointerX)) > 1.5 || math.Abs(float64(y-a.pointerY)) > 1.5
 	a.pointerX = x
 	a.pointerY = y
-	a.lastMouseMov = time.Now()
+	if moved {
+		a.lastMouseMov = time.Now()
+	}
 
 	if a.view == ViewPlayer {
-		a.osdVisibleUntil = time.Now().Add(3000 * time.Millisecond)
+		if moved || a.draggingSeek || a.draggingVol {
+			a.osdVisibleUntil = time.Now().Add(3200 * time.Millisecond)
+			winui.SetCursorHidden(false)
+		}
 		if a.draggingSeek && a.seekBarRect.W > 1 {
 			frac := (x - a.seekBarRect.X) / a.seekBarRect.W
 			if frac < 0 {
@@ -1481,6 +1494,12 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 			} else {
 				a.showToast("این ویدیو زیرنویس داخلی ندارد")
 			}
+		case 'G', 'g':
+			a.player.AdjustSubtitleOffset(-0.5)
+			a.showToast(fmt.Sprintf("زمان‌بندی زیرنویس: %+.1f ثانیه", a.player.Snapshot().SubOffset))
+		case 'H', 'h':
+			a.player.AdjustSubtitleOffset(0.5)
+			a.showToast(fmt.Sprintf("زمان‌بندی زیرنویس: %+.1f ثانیه", a.player.Snapshot().SubOffset))
 		case 'Q', 'q':
 			a.trackMenuOpen = false
 			a.qualityMenuOpen = !a.qualityMenuOpen

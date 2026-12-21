@@ -33,6 +33,18 @@ static int                     g_clientH      = 780;
 static float                   g_dpiScale     = 1.0f;
 static bool                    g_fullscreen   = false;
 static bool                    g_handCursor   = false;
+static bool                    g_cursorHidden = false;
+static bool                    g_nsCursorHidden = false;
+
+static void ApplyCursorHiddenOnMainThread(bool want) {
+    if (want == g_nsCursorHidden) return;
+    g_nsCursorHidden = want;
+    if (want) {
+        [NSCursor hide];
+    } else {
+        [NSCursor unhide];
+    }
+}
 static bool                    g_animActive   = false;
 static bool                    g_closedOnce   = false;
 
@@ -300,6 +312,8 @@ static void EnsureTimerOnMainThread(bool want) {
 }
 
 - (void)mouseMoved:(NSEvent*)ev {
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
     NSPoint p = [self localPos:ev];
     goOnMouseMove((float)p.x, (float)p.y);
 }
@@ -320,6 +334,8 @@ static void EnsureTimerOnMainThread(bool want) {
 }
 
 - (void)mouseDown:(NSEvent*)ev {
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
     [self.window makeFirstResponder:self];
     NSPoint p = [self localPos:ev];
     goOnMouseButton(0, 1, (float)p.x, (float)p.y);
@@ -331,6 +347,8 @@ static void EnsureTimerOnMainThread(bool want) {
 }
 
 - (void)rightMouseDown:(NSEvent*)ev {
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
     NSPoint p = [self localPos:ev];
     goOnMouseButton(1, 1, (float)p.x, (float)p.y);
 }
@@ -432,8 +450,16 @@ static void EnsureTimerOnMainThread(bool want) {
     }
 }
 
+- (void)windowDidResignKey:(NSNotification*)notification {
+    (void)notification;
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
+}
+
 - (BOOL)windowShouldClose:(NSWindow*)sender {
     (void)sender;
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
     if (!g_closedOnce) {
         g_closedOnce = true;
         EnsureTimerOnMainThread(false);
@@ -444,6 +470,8 @@ static void EnsureTimerOnMainThread(bool want) {
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
     (void)sender;
+    g_cursorHidden = false;
+    ApplyCursorHiddenOnMainThread(false);
     if (!g_closedOnce) {
         g_closedOnce = true;
         EnsureTimerOnMainThread(false);
@@ -586,6 +614,7 @@ void wi_set_cursor_hand(int hand) {
     bool want = hand != 0;
     if (want == g_handCursor) return;
     g_handCursor = want;
+    if (g_cursorHidden) return;
     if ([NSThread isMainThread]) {
         NSCursor* cur = g_handCursor ? [NSCursor pointingHandCursor] : [NSCursor arrowCursor];
         [cur set];
@@ -594,11 +623,25 @@ void wi_set_cursor_hand(int hand) {
         }
     } else {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (g_cursorHidden) return;
             NSCursor* cur = g_handCursor ? [NSCursor pointingHandCursor] : [NSCursor arrowCursor];
             [cur set];
             if (g_window && g_view) {
                 [g_window invalidateCursorRectsForView:g_view];
             }
+        });
+    }
+}
+
+void wi_set_cursor_hidden(int hidden) {
+    bool want = hidden != 0;
+    if (want == g_cursorHidden) return;
+    g_cursorHidden = want;
+    if ([NSThread isMainThread]) {
+        ApplyCursorHiddenOnMainThread(want);
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ApplyCursorHiddenOnMainThread(want);
         });
     }
 }
