@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -579,21 +580,28 @@ fun PlayerScreen(
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0xE6121214),
                     border = BorderStroke(1.dp, ColBorderHi),
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(min = 232.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        WatchItSpinner(color = preset.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = if (quickPlayLoading) "در حال دریافت لینک پخش..." else "در حال آماده سازی...",
-                            color = ColText,
-                            fontFamily = VazirmatnFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                        )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            WatchItSpinner(color = preset.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (quickPlayLoading) "در حال دریافت لینک پخش..." else "در حال آماده سازی...",
+                                color = ColText,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
