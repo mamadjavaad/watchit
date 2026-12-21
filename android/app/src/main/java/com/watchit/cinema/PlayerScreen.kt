@@ -131,6 +131,45 @@ private data class TrackOption(
     val selected: Boolean,
 )
 
+private fun friendlyLangName(code: String): String {
+    return when (code.trim().lowercase().substringBefore('-').substringBefore('_')) {
+        "fa", "fas", "per" -> "فارسی"
+        "en", "eng" -> "انگلیسی"
+        "ar", "ara" -> "عربی"
+        "fr", "fre", "fra" -> "فرانسوی"
+        "de", "ger", "deu" -> "آلمانی"
+        "es", "spa" -> "اسپانیایی"
+        "tr", "tur" -> "ترکی"
+        "ru", "rus" -> "روسی"
+        "ja", "jpn" -> "ژاپنی"
+        "ko", "kor" -> "کره‌ای"
+        "it", "ita" -> "ایتالیایی"
+        "zh", "chi", "zho" -> "چینی"
+        "pt", "por" -> "پرتغالی"
+        "hi", "hin" -> "هندی"
+        "nl", "dut", "nld" -> "هلندی"
+        "sv", "swe" -> "سوئدی"
+        "pl", "pol" -> "لهستانی"
+        "ku", "kur" -> "کردی"
+        "ur", "urd" -> "اردو"
+        "und", "" -> ""
+        else -> code.trim().uppercase()
+    }
+}
+
+private fun isPersianLangOrLabel(lang: String, label: String): Boolean {
+    val l = lang.trim().lowercase().substringBefore('-').substringBefore('_')
+    val t = label.lowercase()
+    return l == "fa" || l == "fas" || l == "per" ||
+        t.contains("persian") || t.contains("farsi") || label.contains("فارسی")
+}
+
+private fun isEnglishLangOrLabel(lang: String, label: String): Boolean {
+    val l = lang.trim().lowercase().substringBefore('-').substringBefore('_')
+    val t = label.lowercase()
+    return l == "en" || l == "eng" || t.contains("english") || label.contains("انگلیسی")
+}
+
 private data class SubColorSwatch(val id: String, val color: Color, val androidColor: Int)
 
 private val SubtitleSwatches = listOf(
@@ -248,7 +287,11 @@ fun PlayerScreen(
 
     val trackSelector = remember {
         DefaultTrackSelector(context).apply {
-            setParameters(buildUponParameters().setPreferredTextLanguage("fa"))
+            setParameters(
+                buildUponParameters()
+                    .setPreferredTextLanguage("fa")
+                    .setSelectUndeterminedTextLanguage(true)
+            )
         }
     }
 
@@ -362,11 +405,20 @@ fun PlayerScreen(
                 playbackError = error.localizedMessage ?: "خطا در پخش ویدیو (ممکن است فیلترشکن روشن باشد)"
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                delayJob?.cancel()
+                delayedCueText = ""
+            }
+
             override fun onCues(cueGroup: CueGroup) {
                 val txt = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.joinToString("\n")
                 val delayNow = subDelayMs
-                if (delayNow <= 0L) {
-                    delayJob?.cancel()
+                delayJob?.cancel()
+                if (delayNow <= 0L || txt.isEmpty()) {
                     delayedCueText = ""
                     return
                 }
@@ -378,24 +430,44 @@ fun PlayerScreen(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                val subs = mutableListOf<TrackOption>()
+                val rawSubs = mutableListOf<TrackOption>()
                 val auds = mutableListOf<TrackOption>()
                 for (group in tracks.groups) {
                     for (i in 0 until group.length) {
                         val fmt = group.getTrackFormat(i)
                         val lang = fmt.language.orEmpty()
+                        val friendly = friendlyLangName(lang)
+                        val t = fmt.label.orEmpty().trim()
                         val lbl = buildString {
-                            val t = fmt.label.orEmpty().trim()
                             when {
-                                t.isNotEmpty() && lang.isNotEmpty() -> append("$t ($lang)")
+                                t.isNotEmpty() && friendly.isNotEmpty() && !t.contains(friendly, ignoreCase = true) ->
+                                    append("$t ($friendly)")
                                 t.isNotEmpty() -> append(t)
-                                lang.isNotEmpty() -> append(lang.uppercase())
-                                else -> append(if (group.type == C.TRACK_TYPE_TEXT) "زیرنویس ${subs.size + 1}" else "صدا ${auds.size + 1}")
+                                friendly.isNotEmpty() -> append(friendly)
+                                else -> append(if (group.type == C.TRACK_TYPE_TEXT) "زیرنویس ${rawSubs.size + 1}" else "صدا ${auds.size + 1}")
                             }
                         }
                         val opt = TrackOption(group, i, lbl, lang, group.isTrackSelected(i))
-                        if (group.type == C.TRACK_TYPE_TEXT) subs.add(opt)
+                        if (group.type == C.TRACK_TYPE_TEXT) rawSubs.add(opt)
                         else if (group.type == C.TRACK_TYPE_AUDIO) auds.add(opt)
+                    }
+                }
+                // Disambiguate duplicate subtitle labels (e.g. "فارسی ۱", "فارسی ۲")
+                val lblCounts = rawSubs.groupingBy { it.label }.eachCount()
+                val seenCounts = mutableMapOf<String, Int>()
+                val numberedSubs = rawSubs.map { opt ->
+                    if ((lblCounts[opt.label] ?: 0) > 1) {
+                        val n = (seenCounts[opt.label] ?: 0) + 1
+                        seenCounts[opt.label] = n
+                        opt.copy(label = "${opt.label} $n")
+                    } else opt
+                }
+                // Sort Persian first, then English, then remaining tracks (preserving group/trackIndex)
+                val subs = numberedSubs.sortedBy { opt ->
+                    when {
+                        isPersianLangOrLabel(opt.language, opt.label) -> 0
+                        isEnglishLangOrLabel(opt.language, opt.label) -> 1
+                        else -> 2
                     }
                 }
                 subTracks = subs
@@ -404,9 +476,7 @@ fun PlayerScreen(
                 if (!autoPickedPersianSub && subs.isNotEmpty()) {
                     autoPickedPersianSub = true
                     val fa = subs.firstOrNull {
-                        val l = it.language.lowercase()
-                        l == "fa" || l == "fas" || l == "per" ||
-                            it.label.lowercase().contains("persian") || it.label.contains("فارسی")
+                        isPersianLangOrLabel(it.language, it.label)
                     } ?: subs.first()
                     if (!fa.selected) {
                         trackSelector.setParameters(
@@ -1137,7 +1207,7 @@ fun PlayerScreen(
                                         if (trackMenuTab == 0) {
                                             item {
                                                 Text(
-                                                    text = "زیرنویس",
+                                                    text = if (subTracks.isNotEmpty()) "زیرنویس (${subTracks.size})" else "زیرنویس",
                                                     color = ColTextMuted,
                                                     fontFamily = VazirmatnFontFamily,
                                                     fontWeight = FontWeight.Bold,
@@ -1153,6 +1223,8 @@ fun PlayerScreen(
                                                     selected = offSelected,
                                                     accent = preset.hover,
                                                     onClick = {
+                                                        delayJob?.cancel()
+                                                        delayedCueText = ""
                                                         extSubActive = false
                                                         trackSelector.setParameters(
                                                             trackSelector.buildUponParameters()
@@ -1170,6 +1242,8 @@ fun PlayerScreen(
                                                         selected = extSubActive,
                                                         accent = preset.hover,
                                                         onClick = {
+                                                            delayJob?.cancel()
+                                                            delayedCueText = ""
                                                             extSubActive = true
                                                             trackSelector.setParameters(
                                                                 trackSelector.buildUponParameters()
@@ -1187,6 +1261,8 @@ fun PlayerScreen(
                                                     selected = !extSubActive && t.selected,
                                                     accent = preset.hover,
                                                     onClick = {
+                                                        delayJob?.cancel()
+                                                        delayedCueText = ""
                                                         extSubActive = false
                                                         trackSelector.setParameters(
                                                             trackSelector.buildUponParameters()

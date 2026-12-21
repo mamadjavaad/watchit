@@ -158,9 +158,12 @@ type App struct {
 	volBarRect      winui.Rect
 	draggingSeek    bool
 	draggingVol     bool
-	trackMenuOpen   bool
-	trackMenuTab    int
-	osdVisibleUntil time.Time
+	trackMenuOpen    bool
+	trackMenuTab     int
+	subMenuScrollY   float32
+	subMenuMaxScroll float32
+	subMenuRect      winui.Rect
+	osdVisibleUntil  time.Time
 
 	// Continue Watching persistence
 	watchHistory    []history.Entry
@@ -1609,6 +1612,17 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 
 func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 	if a.view == ViewPlayer {
+		if a.trackMenuOpen && a.trackMenuTab == 0 && a.subMenuMaxScroll > 0 && a.subMenuRect.Contains(x, y) {
+			a.subMenuScrollY -= delta * 36
+			if a.subMenuScrollY < 0 {
+				a.subMenuScrollY = 0
+			} else if a.subMenuScrollY > a.subMenuMaxScroll {
+				a.subMenuScrollY = a.subMenuMaxScroll
+			}
+			a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+			winui.RequestRedraw()
+			return
+		}
 		snap := a.player.Snapshot()
 		a.player.SetVolume(snap.Volume + delta*0.06)
 		a.osdVisibleUntil = time.Now().Add(2500 * time.Millisecond)

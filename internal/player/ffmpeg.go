@@ -23,6 +23,8 @@ type Track struct {
 	Codec         string
 	Language      string
 	Title         string
+	Default       bool
+	Forced        bool
 }
 
 // MediaInfo describes probed media properties.
@@ -104,6 +106,10 @@ type ffprobeOutput struct {
 		AvgFrameRate string            `json:"avg_frame_rate"`
 		RFrameRate   string            `json:"r_frame_rate"`
 		Tags         map[string]string `json:"tags"`
+		Disposition  struct {
+			Default int `json:"default"`
+			Forced  int `json:"forced"`
+		} `json:"disposition"`
 	} `json:"streams"`
 }
 
@@ -173,20 +179,16 @@ func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error
 				}
 			}
 		case "audio":
-			lang := s.Tags["language"]
-			if lang == "" {
-				lang = s.Tags["LANGUAGE"]
-			}
-			title := s.Tags["title"]
-			if title == "" {
-				title = s.Tags["TITLE"]
-			}
+			lang := tagCI(s.Tags, "language")
+			title := tagCI(s.Tags, "title")
 			info.AudioTracks = append(info.AudioTracks, Track{
 				StreamIndex:   s.Index,
 				RelativeIndex: audioIdx,
 				Codec:         s.CodecName,
 				Language:      lang,
 				Title:         title,
+				Default:       s.Disposition.Default != 0,
+				Forced:        s.Disposition.Forced != 0,
 			})
 			audioIdx++
 		case "subtitle":
@@ -194,8 +196,10 @@ func Probe(ctx context.Context, ffprobePath, mediaURL string) (*MediaInfo, error
 				StreamIndex:   s.Index,
 				RelativeIndex: subIdx,
 				Codec:         s.CodecName,
-				Language:      s.Tags["language"],
-				Title:         s.Tags["title"],
+				Language:      tagCI(s.Tags, "language"),
+				Title:         tagCI(s.Tags, "title"),
+				Default:       s.Disposition.Default != 0,
+				Forced:        s.Disposition.Forced != 0,
 			})
 			subIdx++
 		}
@@ -222,6 +226,21 @@ func parseFrameRate(expr string) float64 {
 		return 0
 	}
 	return num / den
+}
+
+func tagCI(tags map[string]string, key string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	if v, ok := tags[key]; ok && v != "" {
+		return v
+	}
+	for k, v := range tags {
+		if strings.EqualFold(k, key) && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func isHTTPURL(u string) bool {

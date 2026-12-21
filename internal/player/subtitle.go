@@ -19,16 +19,64 @@ func IsBitmapSubCodec(codec string) bool {
 	}
 }
 
-// PickDefaultSubTrack selects Persian subtitles by default if present, else the first subtitle track.
+// IsTextSubCodec reports whether an FFmpeg subtitle codec is text-based and convertible to SRT.
+func IsTextSubCodec(codec string) bool {
+	switch strings.ToLower(strings.TrimSpace(codec)) {
+	case "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "tx3g", "ttml",
+		"sami", "microdvd", "jacosub", "mpl2", "realtext", "stl", "subviewer",
+		"subviewer1", "vplayer", "eia_608", "cea_608":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPersianTrack(trk Track) bool {
+	lang := strings.ToLower(strings.TrimSpace(trk.Language))
+	title := strings.ToLower(trk.Title)
+	return lang == "fa" || lang == "fas" || lang == "per" ||
+		strings.Contains(title, "persian") || strings.Contains(title, "farsi") || strings.Contains(trk.Title, "فارسی")
+}
+
+// PickDefaultSubTrack selects Persian non-forced subtitles first, then any Persian track,
+// then a default track, then the first text subtitle track, else 0.
 func PickDefaultSubTrack(tracks []Track) int {
 	if len(tracks) == 0 {
 		return -1
 	}
+	// 1. Non-forced Persian text track
 	for i, trk := range tracks {
-		lang := strings.ToLower(strings.TrimSpace(trk.Language))
-		title := strings.ToLower(trk.Title)
-		if lang == "fa" || lang == "fas" || lang == "per" ||
-			strings.Contains(title, "persian") || strings.Contains(title, "farsi") || strings.Contains(trk.Title, "فارسی") {
+		if isPersianTrack(trk) && !trk.Forced && IsTextSubCodec(trk.Codec) {
+			return i
+		}
+	}
+	// 2. Any non-forced Persian track
+	for i, trk := range tracks {
+		if isPersianTrack(trk) && !trk.Forced {
+			return i
+		}
+	}
+	// 3. Any Persian track (including forced)
+	for i, trk := range tracks {
+		if isPersianTrack(trk) {
+			return i
+		}
+	}
+	// 4. Default-flagged text track
+	for i, trk := range tracks {
+		if trk.Default && IsTextSubCodec(trk.Codec) {
+			return i
+		}
+	}
+	// 5. Default-flagged track
+	for i, trk := range tracks {
+		if trk.Default {
+			return i
+		}
+	}
+	// 6. First text subtitle track
+	for i, trk := range tracks {
+		if IsTextSubCodec(trk.Codec) {
 			return i
 		}
 	}

@@ -166,3 +166,126 @@ func TestSoftSubtitlesStreaming(t *testing.T) {
 		t.Fatalf("did not observe OpenAt position/subtitle cue; snapshot=%+v", pl.Snapshot())
 	}
 }
+
+func TestMultiTrackSubtitlesSeekAndCache(t *testing.T) {
+	ff, _, err := FindFFmpeg()
+	if err != nil {
+		t.Fatalf("FindFFmpeg failed: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	s0 := filepath.Join(tmpDir, "fa1.srt")
+	s1 := filepath.Join(tmpDir, "fa2.srt")
+	s2 := filepath.Join(tmpDir, "en.srt")
+	mkvPath := filepath.Join(tmpDir, "multi.mkv")
+
+	writeSRT := func(p, early, mid, late string) {
+		body := "1\n00:00:01,000 --> 00:00:03,500\n" + early + "\n\n" +
+			"2\n00:00:05,000 --> 00:00:08,500\n" + mid + "\n\n" +
+			"3\n00:00:09,000 --> 00:00:11,500\n" + late + "\n"
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatalf("write srt %s: %v", p, err)
+		}
+	}
+	writeSRT(s0, "فارسی اول شروع", "فارسی اول میانی", "فارسی اول پایانی")
+	writeSRT(s1, "فارسی دوم شروع", "فارسی دوم میانی", "فارسی دوم پایانی")
+	writeSRT(s2, "English early", "English mid", "English late")
+
+	genCmd := exec.Command(
+		ff, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=12:size=320x180:rate=15",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=12",
+		"-i", s0, "-i", s1, "-i", s2,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-map", "4:s",
+		"-c:v", "libx264", "-g", "60", "-preset", "ultrafast",
+		"-c:a", "aac", "-c:s", "srt",
+		"-metadata:s:s:0", "language=fas", "-metadata:s:s:0", "title=Persian 1",
+		"-metadata:s:s:1", "language=fas", "-metadata:s:s:1", "title=Persian 2",
+		"-metadata:s:s:2", "language=eng", "-metadata:s:s:2", "title=English",
+		"-y", mkvPath,
+	)
+	hideCmdWindow(genCmd)
+	if out, gErr := genCmd.CombinedOutput(); gErr != nil {
+		t.Fatalf("generate multi-sub mkv failed: %v (%s)", gErr, string(out))
+	}
+
+	pl := New(nil, nil)
+	defer func() {
+		pl.Stop()
+		pl.RemoveCachedURL(mkvPath)
+	}()
+	pl.SetVolume(0)
+	// Open directly inside the crossing cue (5.0..8.5s) at 6.5s
+	pl.OpenAt(mkvPath, "Multi Sub Test", 6.5)
+
+	var sawMid bool
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.State == StateError {
+			t.Fatalf("player error: %s", snap.ErrorMsg)
+		}
+		if len(snap.SubTracks) == 3 && snap.SubIndex == 0 && snap.ActiveSub == "فارسی اول میانی" {
+			sawMid = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawMid {
+		t.Fatalf("expected 3 tracks and crossing cue 'فارسی اول میانی' at 6.5s; snap=%+v", pl.Snapshot())
+	}
+
+	pl.mu.Lock()
+	genBefore := pl.sessionGen
+	pl.mu.Unlock()
+
+	// Switch to Persian 2 — must be instant (no FFmpeg restart)
+	pl.SetSubtitleTrack(1)
+	var sawFa2 bool
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.SubIndex == 1 && (snap.ActiveSub == "فارسی دوم میانی" || snap.ActiveSub == "فارسی دوم پایانی") {
+			sawFa2 = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !sawFa2 {
+		t.Fatalf("expected instant switch to Persian 2; snap=%+v", pl.Snapshot())
+	}
+
+	// Switch to English — must also be instant (same sessionGen)
+	pl.SetSubtitleTrack(2)
+	var sawEn bool
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := pl.Snapshot()
+		if snap.SubIndex == 2 && (snap.ActiveSub == "English mid" || snap.ActiveSub == "English late") {
+			sawEn = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !sawEn {
+		t.Fatalf("expected instant switch to English; snap=%+v", pl.Snapshot())
+	}
+
+	pl.mu.Lock()
+	genAfter := pl.sessionGen
+	pl.mu.Unlock()
+	if genAfter != genBefore {
+		t.Fatalf("expected zero FFmpeg restart on text sub switch, sessionGen %d -> %d", genBefore, genAfter)
+	}
+
+	// Stop should flush the tiny JSON subtitle cache file to disk
+	pl.Stop()
+	cachePath := subCachePath(subCacheDir(pl.cacheMgr), mkvPath)
+	st, err := os.Stat(cachePath)
+	if err != nil {
+		t.Fatalf("expected subtitle cache file at %s: %v", cachePath, err)
+	}
+	if st.Size() == 0 || st.Size() > 64*1024 {
+		t.Fatalf("unexpected subtitle cache size: %d bytes", st.Size())
+	}
+}
