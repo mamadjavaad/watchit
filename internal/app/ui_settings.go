@@ -78,11 +78,52 @@ func (a *App) renderSettings() {
 
 	// Page Header (top-left kept clear for floating Back button rendered by renderDetailBackButton)
 	titleStr := "تنظیمات"
-	winui.DrawText(titleStr, winui.Rect{X: contentX, Y: y, W: contentW, H: 36}, 26, 700, ColText, alignRightEdge(titleStr), winui.VAlignCenter, false, true)
-	y += 40
 	subStr := "مدیریت حافظه کش پخش آنلاین، ظاهر برنامه و زیرنویس"
-	winui.DrawText(subStr, winui.Rect{X: contentX, Y: y, W: contentW, H: 22}, 13, 400, ColTextMuted, alignRightEdge(subStr), winui.VAlignCenter, false, true)
-	y += 38
+	resetW := float32(166)
+	resetH := float32(34)
+	compactHdr := contentW < 500
+	var resetR winui.Rect
+	if compactHdr {
+		winui.DrawText(titleStr, winui.Rect{X: contentX, Y: y, W: contentW, H: 36}, 26, 700, ColText, alignRightEdge(titleStr), winui.VAlignCenter, false, true)
+		y += 40
+		winui.DrawText(subStr, winui.Rect{X: contentX, Y: y, W: contentW, H: 22}, 13, 400, ColTextMuted, alignRightEdge(subStr), winui.VAlignCenter, false, true)
+		y += 30
+		if contentW < resetW {
+			resetW = contentW
+		}
+		resetR = winui.Rect{X: contentX + contentW - resetW, Y: y, W: resetW, H: resetH}
+		y += 44
+	} else {
+		hdrLeftReserve := resetW + 12
+		winui.DrawText(titleStr, winui.Rect{X: contentX + hdrLeftReserve, Y: y, W: contentW - hdrLeftReserve, H: 36}, 26, 700, ColText, alignRightEdge(titleStr), winui.VAlignCenter, false, true)
+		winui.DrawText(subStr, winui.Rect{X: contentX + hdrLeftReserve, Y: y + 40, W: contentW - hdrLeftReserve, H: 22}, 13, 400, ColTextMuted, alignRightEdge(subStr), winui.VAlignCenter, false, true)
+		resetR = winui.Rect{X: contentX, Y: y + 10, W: resetW, H: resetH}
+		y += 78
+	}
+
+	rstHov := a.getHover("set:reset")
+	rstFill := lerpColor(winui.RGBA(255, 255, 255, 0.045), winui.RGBA(255, 77, 109, 0.14), rstHov)
+	rstBorder := lerpColor(ColBorder, ColCrimson.WithAlpha(0.55), rstHov)
+	rstFg := lerpColor(ColTextMuted, ColText, rstHov)
+	winui.FillRoundedRect(resetR, resetR.H*0.5, rstFill)
+	winui.StrokeRoundedRect(resetR, resetR.H*0.5, 1.0, rstBorder)
+	rstLabel := "بازگشت به پیش‌فرض"
+	rstFontSz := float32(12)
+	rstIconSz := float32(13)
+	rstGap := float32(6)
+	rstTW := winui.MeasureTextWidth(rstLabel, rstFontSz, 600)
+	maxRstTW := resetR.W - rstIconSz - rstGap - 18
+	if rstTW > maxRstTW {
+		rstTW = maxRstTW
+	}
+	rstTotalW := rstIconSz + rstGap + rstTW
+	rstStartX := resetR.X + (resetR.W-rstTotalW)*0.5
+	winui.DrawText(rstLabel, winui.Rect{X: rstStartX, Y: resetR.Y, W: rstTW + 4, H: resetR.H}, rstFontSz, 600, rstFg, winui.AlignCenter, winui.VAlignCenter, false, true)
+	winui.DrawIcon(winui.IconRefresh, rstStartX+rstTW+rstGap+rstIconSz*0.5, resetR.Y+resetR.H*0.5, rstIconSz, 1.75, rstFg)
+	a.registerHit("set:reset", resetR, true, func(_, _ float32) {
+		a.applySettings(settings.Default())
+		a.showToast("تنظیمات به حالت پیش‌فرض بازگشت")
+	})
 
 	cardPad := float32(22)
 	if contentW < 460 {
@@ -632,34 +673,103 @@ func (a *App) renderSettings() {
 	winui.StrokeRoundedRect(prevBoxR, 12, 1.0, ColBorder)
 	winui.DrawText(prevSubText, prevBoxR, prevFontSz, 600, subtitleColorFromID(a.settings.SubColor), winui.AlignCenter, winui.VAlignCenter, false, true)
 
-	y += subCardH + 22
+	y += subCardH + 26
 
-	// Bottom Reset Button
-	resetW := float32(220)
-	if innerW < resetW {
-		resetW = innerW
+	// Orbiting Gradient-Glow Obsidian Creator Signature Pill
+	white := winui.RGBA(255, 255, 255, 1.0)
+	gradA := a.theme.Preset.Hover
+	gradB := lerpColor(a.theme.Preset.Secondary, white, 0.15)
+	if a.theme.Preset.UseGradient {
+		gradA = winui.RGBA(76, 152, 255, 1.0)
+		gradB = winui.RGBA(236, 72, 134, 1.0)
 	}
-	resetR := winui.Rect{X: contentX + (contentW-resetW)*0.5, Y: y, W: resetW, H: 40}
-	a.drawPillButton(resetR, "بازگشت به حالت پیش‌فرض", -1, 13, a.getHover("set:reset"), false, accent)
-	a.registerHit("set:reset", resetR, true, func(_, _ float32) {
-		a.applySettings(settings.Default())
-		a.showToast("تنظیمات به حالت پیش‌فرض بازگشت")
-	})
-	y += 66
 
-	// Glowing Creator Signature Card
-	credW := float32(360)
+	lineW := contentW * 0.72
+	if lineW > 440 {
+		lineW = 440
+	}
+	y += 8
+	lineR := winui.Rect{X: contentX + (contentW-lineW)*0.5, Y: y, W: lineW, H: 1}
+	winui.FillGrad4Rect(lineR, 0, false, 0.35, 0.65,
+		gradA.WithAlpha(0),
+		gradA.WithAlpha(0.26),
+		gradB.WithAlpha(0.26),
+		gradB.WithAlpha(0),
+	)
+	y += 28
+
+	credW := float32(316)
 	if contentW < credW {
 		credW = contentW
 	}
-	credH := float32(76)
+	credH := float32(54)
+	credRad := credH * 0.5
 	credR := winui.Rect{X: contentX + (contentW-credW)*0.5, Y: y, W: credW, H: credH}
 	credHov := a.getHover("set:credit")
-	a.drawScaledGlow(credR.X+credW*0.5, credR.Y+credH*0.5, credW*0.62, credH*1.25, accent, 0.24+0.24*credHov)
-	a.drawGradientCard(credR, 16, 0.36+0.22*credHov, a.theme.Preset.Glow)
-	winui.StrokeRoundedRect(credR, 16, 1.2, lerpColor(accent.WithAlpha(0.45), a.theme.Preset.Hover.WithAlpha(0.95), credHov))
-	winui.DrawText("Made by mamadjavaad", winui.Rect{X: credR.X + 16, Y: credR.Y + 14, W: credW - 32, H: 26}, 14, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
-	winui.DrawText("github.com/mamadjavaad", winui.Rect{X: credR.X + 16, Y: credR.Y + 40, W: credW - 32, H: 22}, 12, 600, lerpColor(a.theme.Preset.Hover, ColText, credHov*0.35), winui.AlignCenter, winui.VAlignCenter, false, false)
+	drawR := winui.Rect{X: credR.X, Y: credR.Y - 1.5*credHov, W: credW, H: credH}
+
+	angleDeg := a.creditPhase * (180.0 / math.Pi)
+	cosP := float32(math.Cos(float64(a.creditPhase)))
+	sinP := float32(math.Sin(float64(a.creditPhase)))
+	breath := float32(0.88 + 0.12*math.Sin(float64(a.creditPhase*2.0)))
+	glowScale := float32(0.55) + 0.45*a.theme.GlowScale
+	if glowScale > 1.20 {
+		glowScale = 1.20
+	}
+	boost := (1.0 + 0.45*credHov) * breath * glowScale
+	clampA := func(v, maxV float32) float32 {
+		if v < 0 {
+			return 0
+		}
+		if v > maxV {
+			return maxV
+		}
+		return v
+	}
+
+	cxPill := drawR.X + credW*0.5
+	cyPill := drawR.Y + credH*0.5
+	// 1. Two soft orbiting dual-tone ambient halos
+	winui.DrawRadialGlow(cxPill+cosP*credW*0.33, cyPill+sinP*credH*0.38, credW*0.36, credH*0.92, gradA, clampA(0.12*boost, 0.36))
+	winui.DrawRadialGlow(cxPill-cosP*credW*0.33, cyPill-sinP*credH*0.38, credW*0.36, credH*0.92, gradB, clampA(0.11*boost, 0.34))
+
+	// 2. Three contour-hugging expanded capsule gradient bloom rings
+	blooms := []struct {
+		expand float32
+		alpha  float32
+		maxA   float32
+	}{
+		{7.0, 0.065, 0.25},
+		{3.5, 0.13, 0.38},
+		{1.5, 0.22, 0.50},
+	}
+	for _, b := range blooms {
+		al := clampA(b.alpha*boost, b.maxA)
+		br := winui.Rect{
+			X: drawR.X - b.expand,
+			Y: drawR.Y - b.expand,
+			W: drawR.W + b.expand*2,
+			H: drawR.H + b.expand*2,
+		}
+		winui.FillAngleGradRect(br, credRad+b.expand, angleDeg, 1.0, gradA.WithAlpha(al), gradB.WithAlpha(al))
+	}
+
+	// 3. Crisp 1.6px orbiting gradient neon rim
+	rimA := lerpColor(gradA, white, 0.22+0.22*credHov).WithAlpha(0.88 + 0.12*credHov)
+	rimB := lerpColor(gradB, white, 0.16+0.20*credHov).WithAlpha(0.88 + 0.12*credHov)
+	winui.FillAngleGradRect(drawR, credRad, angleDeg, 1.0, rimA, rimB)
+
+	// 4. Dark obsidian inner capsule inset by 1.6px
+	innerR := winui.Rect{X: drawR.X + 1.6, Y: drawR.Y + 1.6, W: drawR.W - 3.2, H: drawR.H - 3.2}
+	innerRad := credRad - 1.6
+	innerFill := lerpColor(winui.RGBA(12, 12, 19, 1.0), winui.RGBA(17, 17, 27, 1.0), credHov)
+	winui.FillRoundedRect(innerR, innerRad, innerFill)
+	winui.FillAngleGradRect(innerR, innerRad, angleDeg, 1.0, gradA.WithAlpha(0.06+0.05*credHov), gradB.WithAlpha(0.05+0.04*credHov))
+	winui.StrokeRoundedRect(innerR, innerRad, 0.9, winui.RGBA(255, 255, 255, 0.08+0.06*credHov))
+
+	// 5. Centered crisp typography
+	winui.DrawText("Made by mamadjavaad", winui.Rect{X: innerR.X + 14, Y: drawR.Y + 8, W: innerR.W - 28, H: 20}, 13.5, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
+	winui.DrawText("github.com/mamadjavaad", winui.Rect{X: innerR.X + 14, Y: drawR.Y + 29, W: innerR.W - 28, H: 16}, 11, 600, lerpColor(ColTextMuted, gradA, 0.38+0.48*credHov), winui.AlignCenter, winui.VAlignCenter, false, false)
 	a.registerHit("set:credit", credR, true, func(_, _ float32) {
 		_ = openBrowserURL("https://github.com/mamadjavaad")
 	})

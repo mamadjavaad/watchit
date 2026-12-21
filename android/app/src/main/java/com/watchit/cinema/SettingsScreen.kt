@@ -1,6 +1,7 @@
 package com.watchit.cinema
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,20 +29,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -56,7 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private fun formatBytesLabel(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
@@ -137,13 +146,45 @@ fun SettingsScreen(
         ) {
             item {
                 Column(modifier = Modifier.statusBarsPadding().padding(top = 8.dp)) {
-                    Text(
-                        text = "تنظیمات",
-                        color = ColText,
-                        fontFamily = VazirmatnFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "تنظیمات",
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x0DFFFFFF))
+                                .border(1.dp, ColBorder, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onReset)
+                                .padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = ColTextMuted,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "بازگشت به پیش‌فرض",
+                                color = ColTextMuted,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "مدیریت حافظه کش پخش آنلاین، ظاهر برنامه و زیرنویس",
@@ -736,64 +777,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Reset to defaults button
+            // 4. Orbiting Gradient-Glow Obsidian Creator Signature Pill
             item {
-                AccentPillButton(
-                    label = "بازگشت به حالت پیش‌فرض",
-                    icon = null,
-                    primary = false,
+                CreatorSignaturePill(
                     preset = preset,
-                    onClick = onReset,
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onOpenUrl("https://github.com/mamadjavaad") },
                 )
-            }
-
-            // 5. Glowing Creator Signature Box
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(top = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        preset.glow.copy(alpha = 0.24f),
-                                        ColSurface,
-                                        preset.accent.copy(alpha = 0.20f),
-                                    ),
-                                    start = Offset(0f, 0f),
-                                    end = Offset(900f, 240f),
-                                )
-                            )
-                            .border(1.2.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                            .clickable { onOpenUrl("https://github.com/mamadjavaad") }
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Made by mamadjavaad",
-                                color = ColText,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.5.sp,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "github.com/mamadjavaad",
-                                color = preset.hover,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -826,6 +815,142 @@ fun SettingsScreen(
                 tint = ColText,
                 modifier = Modifier.size(18.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun CreatorSignaturePill(
+    preset: AccentPreset,
+    onClick: () -> Unit,
+) {
+    var phaseRad by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    phaseRad += dt * 1.35f
+                    if (phaseRad > (Math.PI * 2.0).toFloat()) {
+                        phaseRad -= (Math.PI * 2.0).toFloat()
+                    }
+                }
+                lastNanos = now
+            }
+        }
+    }
+
+    val gradA = if (preset.useGradient) Color(0xFF4C98FF) else preset.hover
+    val gradB = if (preset.useGradient) Color(0xFFEC4886) else preset.secondary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(top = 6.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.72f)
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            gradA.copy(alpha = 0.30f),
+                            gradB.copy(alpha = 0.30f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+        Spacer(Modifier.height(20.dp))
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val cosP = cos(phaseRad)
+                val sinP = sin(phaseRad)
+                val breath = 0.88f + 0.12f * sin(phaseRad * 2f)
+                val rx = w * 0.58f
+                val ry = h * 0.90f
+
+                val start = Offset(cx - cosP * rx, cy - sinP * ry)
+                val end = Offset(cx + cosP * rx, cy + sinP * ry)
+
+                val haloBrush = Brush.linearGradient(
+                    colors = listOf(gradA, gradB),
+                    start = start,
+                    end = end,
+                )
+
+                val baseRad = h * 0.5f
+                val rings = listOf(
+                    Triple(7.dp.toPx(), 0.08f * breath, 0.25f),
+                    Triple(3.5.dp.toPx(), 0.15f * breath, 0.38f),
+                    Triple(1.5.dp.toPx(), 0.24f * breath, 0.50f),
+                )
+                for ((expand, rawAlpha, maxAlpha) in rings) {
+                    drawRoundRect(
+                        brush = haloBrush,
+                        topLeft = Offset(-expand, -expand),
+                        size = Size(w + expand * 2f, h + expand * 2f),
+                        cornerRadius = CornerRadius(baseRad + expand, baseRad + expand),
+                        alpha = rawAlpha.coerceIn(0f, maxAlpha),
+                    )
+                }
+
+                val rimBrush = Brush.linearGradient(
+                    colors = listOf(
+                        gradA.copy(alpha = 0.95f),
+                        Color.White.copy(alpha = 0.85f),
+                        gradB.copy(alpha = 0.95f),
+                    ),
+                    start = start,
+                    end = end,
+                )
+                drawRoundRect(
+                    brush = rimBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(baseRad, baseRad),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .padding(1.6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF0C0C13))
+                    .border(0.8.dp, Color(0x16FFFFFF), RoundedCornerShape(50))
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 30.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Made by mamadjavaad",
+                        color = ColText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "github.com/mamadjavaad",
+                        color = gradA.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
         }
     }
 }

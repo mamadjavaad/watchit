@@ -94,6 +94,7 @@ type App struct {
 	rowRegions    []rowRegion
 	lastFrameTime time.Time
 	spinAngle     float32
+	creditPhase   float32
 
 	// Input & hover
 	pointerX     float32
@@ -1367,6 +1368,14 @@ func (a *App) stepAnimations(dt float32) bool {
 		if time.Now().Before(a.osdVisibleUntil) {
 			active = true
 		}
+	}
+
+	if a.view == ViewSettings {
+		a.creditPhase += dt * 1.35
+		if a.creditPhase > 2*math.Pi {
+			a.creditPhase -= 2 * math.Pi
+		}
+		active = true
 	}
 
 	if a.searchFocused || (a.view == ViewSettings && a.cacheInputFocused) {
