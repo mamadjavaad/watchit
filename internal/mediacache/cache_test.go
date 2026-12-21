@@ -361,10 +361,74 @@ func TestProxyRespectsStrictWorkerCapAndRecoversFrom503(t *testing.T) {
 		}
 	}
 
-	if gotPeak := peak.Load(); gotPeak > int64(defaultWorkers) {
-		t.Fatalf("upstream concurrency exceeded worker cap: peak=%d cap=%d", gotPeak, defaultWorkers)
+	if gotPeak := peak.Load(); gotPeak > 2 {
+		t.Fatalf("upstream concurrency exceeded worker cap: peak=%d cap=2", gotPeak)
 	}
 	if w := p.ActiveWorkers(); w != 1 {
 		t.Fatalf("expected adaptive fallback to 1 worker after 503s, got %d", w)
+	}
+}
+
+func TestProxyEndOfFileProbeDoesNotHijackPlayheadOrBufferBar(t *testing.T) {
+	total := int(20 * ChunkSize) // 5 MiB -> 20 chunks of 256 KiB
+	payload := makePayload(total)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "movie.mkv", time.Now(), bytes.NewReader(payload))
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(t.TempDir(), 500)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	p, err := StartProxy(ctx, mgr, srv.URL+"/movie.mkv", srv.Client())
+	if err != nil {
+		t.Fatalf("StartProxy: %v", err)
+	}
+	defer p.Close()
+
+	// 1. Header probe (32 KiB)
+	req, _ := http.NewRequest(http.MethodGet, p.URL(), nil)
+	req.Header.Set("Range", "bytes=0-32767")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("header probe: %v", err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	// 2. End-of-file MKV Cues / MP4 moov probe (last 32 KiB)
+	req, _ = http.NewRequest(http.MethodGet, p.URL(), nil)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", total-32768, total-1))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("EOF probe: %v", err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if bf := p.BufferedFraction(); bf != 0 {
+		t.Fatalf("expected BufferedFraction == 0 after header/EOF probes, got %f", bf)
+	}
+
+	// 3. Real sequential playback of first 1 MiB (4 chunks).
+	req, _ = http.NewRequest(http.MethodGet, p.URL(), nil)
+	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", int(4*ChunkSize)-1))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("playback range: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read playback range: %v", err)
+	}
+	if !bytes.Equal(body, payload[:4*ChunkSize]) {
+		t.Fatalf("playback payload mismatch")
+	}
+
+	bf := p.BufferedFraction()
+	if bf <= 0 || bf >= 0.95 {
+		t.Fatalf("expected honest partial BufferedFraction in (0, 0.95), got %f", bf)
 	}
 }

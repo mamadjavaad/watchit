@@ -997,7 +997,7 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		var stalledFlag bool
 		var readDone bool
 		if firstFrame {
-			stallTimer = time.AfterFunc(1200*time.Millisecond, func() {
+			stallTimer = time.AfterFunc(2500*time.Millisecond, func() {
 				p.mu.Lock()
 				if !readDone && p.sessionGen == gen && p.state == StatePlaying && ctx.Err() == nil {
 					p.state = StateLoading
