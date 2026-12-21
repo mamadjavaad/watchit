@@ -84,7 +84,7 @@ func (a *App) renderPlayer() {
 		winui.FillRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, winui.RGBA(18, 18, 20, 0.90))
 		winui.StrokeRoundedRect(winui.Rect{X: w*0.5 - 116, Y: h*0.5 - 52, W: 232, H: 104}, 16, 1.0, ColBorderHi)
 		winui.DrawSpinner(w*0.5, h*0.5-12, 19, 3.0, a.spinAngle, accent)
-		winui.DrawText("در حال بافرینگ...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
+		winui.DrawText("در حال آماده سازی...", winui.Rect{X: w*0.5 - 106, Y: h*0.5 + 16, W: 212, H: 24}, 13, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, true)
 	} else if snap.State == player.StateError {
 		errW := float32(520)
 		if w-32 < errW {

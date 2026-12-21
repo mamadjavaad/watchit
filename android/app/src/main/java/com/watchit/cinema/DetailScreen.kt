@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,7 +89,7 @@ fun DetailScreen(
             loading && detail == null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = preset.accent, strokeWidth = 3.dp)
+                        WatchItSpinner(color = preset.accent, strokeWidth = 3.dp)
                         Spacer(Modifier.height(12.dp))
                         Text("در حال دریافت اطلاعات...", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 14.sp)
                     }
@@ -562,7 +561,7 @@ fun DetailScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (fLoad) {
-                                    CircularProgressIndicator(
+                                    WatchItSpinner(
                                         color = preset.accent,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(16.dp),

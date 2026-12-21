@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,7 +72,7 @@ fun HomeScreen(
     if (loading && emptyCatalog) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = preset.accent, strokeWidth = 3.dp)
+                WatchItSpinner(color = preset.accent, strokeWidth = 3.dp)
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "در حال بارگذاری...",
@@ -619,7 +618,7 @@ fun SearchScreen(
 ) {
     if (loading && results.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = theme.preset.accent, strokeWidth = 3.dp)
+            WatchItSpinner(color = theme.preset.accent, strokeWidth = 3.dp)
         }
         return
     }
