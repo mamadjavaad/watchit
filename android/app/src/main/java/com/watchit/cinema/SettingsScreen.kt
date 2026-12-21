@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -348,6 +350,34 @@ fun SettingsScreen(
             // 1.5. GitHub Releases App Updates Card
             item {
                 val hasUpdate = updateInfo?.updateAvailable == true
+                val relUrl = updateInfo?.releaseUrl?.ifBlank { null } ?: "https://github.com/mamadjavaad/watchit/releases"
+                val dlUrl = updateInfo?.downloadUrl?.ifBlank { relUrl } ?: relUrl
+
+                val statusText = when {
+                    updateChecking -> "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
+                    updateError != null -> "خطا در بررسی: $updateError"
+                    hasUpdate -> "نسخه جدید ${updateInfo!!.latestVersion} آماده دانلود است"
+                    updateInfo != null -> "برنامه به‌روز است (آخرین نسخه: ${updateInfo.latestVersion})"
+                    else -> "برای بررسی آخرین نسخه روی دکمه زیر بزنید"
+                }
+                val dotColor = when {
+                    updateChecking || hasUpdate -> preset.hover
+                    updateError != null -> ColCrimson
+                    updateInfo != null -> Color(0xFF4ADE80)
+                    else -> ColTextDim
+                }
+                val statusBorder = when {
+                    updateChecking || hasUpdate -> preset.accent.copy(alpha = 0.50f)
+                    updateError != null -> ColCrimson.copy(alpha = 0.45f)
+                    updateInfo != null -> Color(0xFF4ADE80).copy(alpha = 0.30f)
+                    else -> ColBorder
+                }
+                val statusTextColor = when {
+                    updateError != null -> ColCrimson
+                    updateInfo != null && !hasUpdate -> Color(0xFFBBF7D0)
+                    else -> ColText
+                }
+
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = ColSurface,
@@ -355,6 +385,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
+                        // Header row: Title + sleek Version Badge Pill
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -367,52 +398,74 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
                             )
-                            Text(
-                                text = appVersion,
-                                color = ColTextDim,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(preset.accent.copy(alpha = 0.16f))
+                                    .border(1.dp, preset.accent.copy(alpha = 0.42f), RoundedCornerShape(50))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = appVersion,
+                                    color = preset.hover,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        val statusText = when {
-                            updateChecking -> "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
-                            updateError != null -> "خطا در بررسی: $updateError"
-                            hasUpdate -> "نسخه جدید ${updateInfo!!.latestVersion} در دسترس است!"
-                            updateInfo != null -> "برنامه به‌روز است ✓ (آخرین نسخه: ${updateInfo.latestVersion})"
-                            else -> "برای بررسی آخرین نسخه روی دکمه زیر بزنید"
-                        }
-                        val statusColor = when {
-                            updateChecking || hasUpdate -> preset.hover
-                            updateError != null -> ColCrimson
-                            updateInfo != null -> Color(0xFF86EFAC)
-                            else -> ColTextMuted
-                        }
-                        Text(
-                            text = statusText,
-                            color = statusColor,
-                            fontFamily = VazirmatnFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp,
-                        )
-                        if (hasUpdate && !updateInfo?.notes.isNullOrBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = updateInfo!!.notes.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(),
-                                color = ColTextMuted,
-                                fontFamily = VazirmatnFontFamily,
-                                fontSize = 11.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+
                         Spacer(Modifier.height(12.dp))
+
+                        // Inset Status Box
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x0AFFFFFF))
+                                .border(1.dp, statusBorder, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                                Text(
+                                    text = statusText,
+                                    color = statusTextColor,
+                                    fontFamily = VazirmatnFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                            if (hasUpdate && !updateInfo?.notes.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = updateInfo!!.notes.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(),
+                                    color = ColTextMuted,
+                                    fontFamily = VazirmatnFontFamily,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        // Balanced Action Buttons Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             AccentPillButton(
-                                label = if (updateChecking) "در حال بررسی..." else "بررسی آپدیت",
+                                label = if (updateChecking) "در حال بررسی..." else "بررسی به‌روزرسانی",
                                 icon = null,
                                 primary = !hasUpdate,
                                 preset = preset,
@@ -421,11 +474,20 @@ fun SettingsScreen(
                             )
                             if (hasUpdate) {
                                 AccentPillButton(
-                                    label = "دانلود APK",
+                                    label = "دانلود نسخه جدید",
                                     icon = null,
                                     primary = true,
                                     preset = preset,
-                                    onClick = { onOpenUrl(updateInfo!!.downloadUrl.ifBlank { updateInfo.releaseUrl }) },
+                                    onClick = { onOpenUrl(dlUrl) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                AccentPillButton(
+                                    label = "صفحه انتشارها",
+                                    icon = null,
+                                    primary = false,
+                                    preset = preset,
+                                    onClick = { onOpenUrl(relUrl) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -682,8 +744,56 @@ fun SettingsScreen(
                     primary = false,
                     preset = preset,
                     onClick = onReset,
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            // 5. Glowing Creator Signature Box
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(top = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        preset.glow.copy(alpha = 0.24f),
+                                        ColSurface,
+                                        preset.accent.copy(alpha = 0.20f),
+                                    ),
+                                    start = Offset(0f, 0f),
+                                    end = Offset(900f, 240f),
+                                )
+                            )
+                            .border(1.2.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                            .clickable { onOpenUrl("https://github.com/mamadjavaad") }
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Made by mamadjavaad",
+                                color = ColText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "github.com/mamadjavaad",
+                                color = preset.hover,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
             }
         }
 

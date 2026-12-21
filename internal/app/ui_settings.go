@@ -262,46 +262,9 @@ func (a *App) renderSettings() {
 	a.dataMu.Unlock()
 
 	hasUpdate := updRes != nil && updRes.UpdateAvailable
-	updCardH := float32(146)
+	noteLine := ""
 	if hasUpdate {
-		updCardH = 190
-	}
-	updCard := winui.Rect{X: contentX, Y: y, W: contentW, H: updCardH}
-	updGlow := a.theme.Preset.Glow
-	if hasUpdate {
-		updGlow = accent
-	}
-	a.drawGlassPanel(updCard, 16, 0.14, updGlow)
-
-	uy := y + cardPad
-	ux := contentX + cardPad
-	uTitle := "به‌روزرسانی برنامه"
-	winui.DrawText(uTitle, winui.Rect{X: ux, Y: uy, W: innerW, H: 26}, 16, 700, ColText, alignRightEdge(uTitle), winui.VAlignCenter, false, true)
-	uy += 28
-
-	curVerStr := fmt.Sprintf("نسخه فعلی: %s", updater.CurrentVersion)
-	statusStr := "برای بررسی آخرین نسخه روی دکمه زیر کلیک کنید"
-	statusCol := ColTextMuted
-	switch {
-	case updChecking:
-		statusStr = "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
-		statusCol = accent
-	case updErr != "":
-		statusStr = "خطا در بررسی: " + updErr
-		statusCol = ColCrimson
-	case hasUpdate:
-		statusStr = fmt.Sprintf("نسخه جدید %s در دسترس است!", updRes.LatestVersion)
-		statusCol = accent
-	case updRes != nil:
-		statusStr = fmt.Sprintf("برنامه به‌روز است ✓ (آخرین نسخه: %s)", updRes.LatestVersion)
-		statusCol = winui.RGBA(134, 239, 172, 0.95)
-	}
-	winui.DrawText(curVerStr, winui.Rect{X: ux, Y: uy, W: innerW * 0.42, H: 20}, 12, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, true)
-	winui.DrawText(statusStr, winui.Rect{X: ux + innerW*0.42, Y: uy, W: innerW * 0.58, H: 20}, 12.5, 600, statusCol, winui.AlignTrailing, winui.VAlignCenter, false, true)
-	uy += 28
-
-	if hasUpdate {
-		noteLine := updRes.Title
+		noteLine = updRes.Title
 		if updRes.Notes != "" {
 			for _, ln := range splitFirstLines(updRes.Notes, 1) {
 				if ln != "" {
@@ -309,43 +272,144 @@ func (a *App) renderSettings() {
 				}
 			}
 		}
-		if noteLine != "" {
-			winui.DrawText(noteLine, winui.Rect{X: ux, Y: uy, W: innerW, H: 20}, 11.5, 400, ColTextMuted, alignRightEdge(noteLine), winui.VAlignCenter, false, true)
-		}
-		uy += 28
 	}
 
-	checkBtnW := float32(158)
-	if innerW < 420 {
-		checkBtnW = innerW
+	updCompact := innerW < 460
+	statusBoxH := float32(46)
+	if hasUpdate && noteLine != "" {
+		statusBoxH = 72
 	}
-	checkR := winui.Rect{X: ux + innerW - checkBtnW, Y: uy, W: checkBtnW, H: 36}
+	actionRowH := float32(38)
+	if updCompact {
+		actionRowH = 84
+	}
+	updCardH := cardPad*2 + 30 + 14 + statusBoxH + 16 + actionRowH
+	updCard := winui.Rect{X: contentX, Y: y, W: contentW, H: updCardH}
+	updGlow := a.theme.Preset.Glow
+	if hasUpdate {
+		updGlow = accent
+	}
+	a.drawGlassPanel(updCard, 16, 0.16, updGlow)
+
+	uy := y + cardPad
+	ux := contentX + cardPad
+
+	// Header row: Title (right) + sleek Version Badge Pill (left)
+	uTitle := "به‌روزرسانی برنامه"
+	winui.DrawText(uTitle, winui.Rect{X: ux + 120, Y: uy, W: innerW - 120, H: 30}, 16, 700, ColText, alignRightEdge(uTitle), winui.VAlignCenter, false, true)
+	verText := updater.CurrentVersion
+	verW := winui.MeasureTextWidth(verText, 11.5, 600) + 22
+	if verW < 84 {
+		verW = 84
+	}
+	verR := winui.Rect{X: ux, Y: uy + 2, W: verW, H: 26}
+	winui.FillRoundedRect(verR, 13, accent.WithAlpha(0.16))
+	winui.StrokeRoundedRect(verR, 13, 1.0, accent.WithAlpha(0.42))
+	winui.DrawText(verText, verR, 11.5, 600, a.theme.Preset.Hover, winui.AlignCenter, winui.VAlignCenter, false, false)
+	uy += 44
+
+	// Inset Status Box (status dot + single crisp Persian message + optional release note)
+	statusStr := "برای بررسی آخرین نسخه روی دکمه زیر کلیک کنید"
+	dotCol := ColTextDim
+	statusBorder := ColBorder
+	statusTextCol := ColTextMuted
+	switch {
+	case updChecking:
+		statusStr = "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
+		dotCol = accent
+		statusBorder = accent.WithAlpha(0.35)
+		statusTextCol = ColText
+	case updErr != "":
+		statusStr = "خطا در بررسی: " + updErr
+		dotCol = ColCrimson
+		statusBorder = ColCrimson.WithAlpha(0.40)
+		statusTextCol = ColCrimson
+	case hasUpdate:
+		statusStr = fmt.Sprintf("نسخه جدید %s آماده دانلود است", updRes.LatestVersion)
+		dotCol = accent
+		statusBorder = accent.WithAlpha(0.55)
+		statusTextCol = ColText
+	case updRes != nil:
+		statusStr = fmt.Sprintf("برنامه به‌روز است (آخرین نسخه: %s)", updRes.LatestVersion)
+		dotCol = winui.RGBA(74, 222, 128, 1.0)
+		statusBorder = winui.RGBA(74, 222, 128, 0.30)
+		statusTextCol = winui.RGBA(187, 247, 208, 0.96)
+	}
+
+	sBoxR := winui.Rect{X: ux, Y: uy, W: innerW, H: statusBoxH}
+	winui.FillRoundedRect(sBoxR, 12, winui.RGBA(255, 255, 255, 0.04))
+	winui.StrokeRoundedRect(sBoxR, 12, 1.0, statusBorder)
+
+	dotX := ux + innerW - 18
+	dotY := uy + 23
+	a.drawScaledGlow(dotX, dotY, 12, 12, dotCol, 0.45)
+	winui.FillCircle(dotX, dotY, 4.5, dotCol)
+	winui.DrawText(statusStr, winui.Rect{X: ux + 14, Y: uy + 8, W: innerW - 44, H: 30}, 12.5, 600, statusTextCol, alignRightEdge(statusStr), winui.VAlignCenter, false, true)
+	if hasUpdate && noteLine != "" {
+		winui.DrawText(noteLine, winui.Rect{X: ux + 14, Y: uy + 38, W: innerW - 28, H: 22}, 11.5, 400, ColTextMuted, alignRightEdge(noteLine), winui.VAlignCenter, false, true)
+	}
+	uy += statusBoxH + 16
+
+	// Balanced Action Button Row
 	checkLbl := "بررسی به‌روزرسانی"
 	if updChecking {
 		checkLbl = "در حال بررسی..."
 	}
-	a.drawPillButton(checkR, checkLbl, winui.IconRefresh, 12.5, a.getHover("set:upd:check"), !hasUpdate, accent)
-	a.registerHit("set:upd:check", checkR, true, func(_, _ float32) {
-		a.checkUpdates(true)
-	})
+	relURL := "https://github.com/mamadjavaad/watchit/releases"
+	if updRes != nil && updRes.ReleaseURL != "" {
+		relURL = updRes.ReleaseURL
+	}
+	targetDL := relURL
+	if updRes != nil && updRes.DownloadURL != "" {
+		targetDL = updRes.DownloadURL
+	}
 
-	if hasUpdate && innerW >= 420 {
-		dlBtnW := float32(142)
-		dlBtnR := winui.Rect{X: ux, Y: uy, W: dlBtnW, H: 36}
-		a.drawPillButton(dlBtnR, "دانلود مستقیم", -1, 12.5, a.getHover("set:upd:dl"), true, accent)
-		targetDL := updRes.DownloadURL
-		if targetDL == "" {
-			targetDL = updRes.ReleaseURL
+	if updCompact {
+		checkR := winui.Rect{X: ux, Y: uy, W: innerW, H: 38}
+		a.drawPillButton(checkR, checkLbl, winui.IconRefresh, 12.5, a.getHover("set:upd:check"), !hasUpdate, accent)
+		a.registerHit("set:upd:check", checkR, true, func(_, _ float32) {
+			a.checkUpdates(true)
+		})
+		if hasUpdate {
+			dlBtnR := winui.Rect{X: ux, Y: uy + 46, W: innerW, H: 38}
+			a.drawPillButton(dlBtnR, "دانلود نسخه جدید", -1, 12.5, a.getHover("set:upd:dl"), true, accent)
+			a.registerHit("set:upd:dl", dlBtnR, true, func(_, _ float32) {
+				_ = openBrowserURL(targetDL)
+			})
+		} else {
+			ghBtnR := winui.Rect{X: ux, Y: uy + 46, W: innerW, H: 38}
+			a.drawPillButton(ghBtnR, "صفحه انتشارها", -1, 12.5, a.getHover("set:upd:gh"), false, accent)
+			a.registerHit("set:upd:gh", ghBtnR, true, func(_, _ float32) {
+				_ = openBrowserURL(relURL)
+			})
 		}
-		a.registerHit("set:upd:dl", dlBtnR, true, func(_, _ float32) {
-			_ = openBrowserURL(targetDL)
+	} else {
+		checkW := float32(166)
+		checkR := winui.Rect{X: ux + innerW - checkW, Y: uy, W: checkW, H: 38}
+		a.drawPillButton(checkR, checkLbl, winui.IconRefresh, 12.5, a.getHover("set:upd:check"), !hasUpdate, accent)
+		a.registerHit("set:upd:check", checkR, true, func(_, _ float32) {
+			a.checkUpdates(true)
 		})
 
-		ghBtnW := float32(118)
-		ghBtnR := winui.Rect{X: dlBtnR.X + dlBtnW + 8, Y: uy, W: ghBtnW, H: 36}
-		if ghBtnR.X+ghBtnW < checkR.X-8 {
-			a.drawPillButton(ghBtnR, "گیت‌هاب", -1, 12.5, a.getHover("set:upd:gh"), false, accent)
-			relURL := updRes.ReleaseURL
+		if hasUpdate {
+			dlW := float32(150)
+			dlBtnR := winui.Rect{X: ux, Y: uy, W: dlW, H: 38}
+			a.drawPillButton(dlBtnR, "دانلود نسخه جدید", -1, 12.5, a.getHover("set:upd:dl"), true, accent)
+			a.registerHit("set:upd:dl", dlBtnR, true, func(_, _ float32) {
+				_ = openBrowserURL(targetDL)
+			})
+			ghW := float32(110)
+			ghBtnR := winui.Rect{X: dlBtnR.X + dlW + 8, Y: uy, W: ghW, H: 38}
+			if ghBtnR.X+ghW < checkR.X-8 {
+				a.drawPillButton(ghBtnR, "گیت‌هاب", -1, 12.5, a.getHover("set:upd:gh"), false, accent)
+				a.registerHit("set:upd:gh", ghBtnR, true, func(_, _ float32) {
+					_ = openBrowserURL(relURL)
+				})
+			}
+		} else {
+			ghW := float32(142)
+			ghBtnR := winui.Rect{X: ux, Y: uy, W: ghW, H: 38}
+			a.drawPillButton(ghBtnR, "صفحه انتشارها", -1, 12.5, a.getHover("set:upd:gh"), false, accent)
 			a.registerHit("set:upd:gh", ghBtnR, true, func(_, _ float32) {
 				_ = openBrowserURL(relURL)
 			})
@@ -581,7 +645,25 @@ func (a *App) renderSettings() {
 		a.applySettings(settings.Default())
 		a.showToast("تنظیمات به حالت پیش‌فرض بازگشت")
 	})
-	y += 72
+	y += 66
+
+	// Glowing Creator Signature Card
+	credW := float32(360)
+	if contentW < credW {
+		credW = contentW
+	}
+	credH := float32(76)
+	credR := winui.Rect{X: contentX + (contentW-credW)*0.5, Y: y, W: credW, H: credH}
+	credHov := a.getHover("set:credit")
+	a.drawScaledGlow(credR.X+credW*0.5, credR.Y+credH*0.5, credW*0.62, credH*1.25, accent, 0.24+0.24*credHov)
+	a.drawGradientCard(credR, 16, 0.36+0.22*credHov, a.theme.Preset.Glow)
+	winui.StrokeRoundedRect(credR, 16, 1.2, lerpColor(accent.WithAlpha(0.45), a.theme.Preset.Hover.WithAlpha(0.95), credHov))
+	winui.DrawText("Made by mamadjavaad", winui.Rect{X: credR.X + 16, Y: credR.Y + 14, W: credW - 32, H: 26}, 14, 700, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
+	winui.DrawText("github.com/mamadjavaad", winui.Rect{X: credR.X + 16, Y: credR.Y + 40, W: credW - 32, H: 22}, 12, 600, lerpColor(a.theme.Preset.Hover, ColText, credHov*0.35), winui.AlignCenter, winui.VAlignCenter, false, false)
+	a.registerHit("set:credit", credR, true, func(_, _ float32) {
+		_ = openBrowserURL("https://github.com/mamadjavaad")
+	})
+	y += credH + 44
 
 	totalH := y - startY + 96
 	maxScroll := totalH - h
