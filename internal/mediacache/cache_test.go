@@ -373,6 +373,11 @@ func TestProxyEndOfFileProbeDoesNotHijackPlayheadOrBufferBar(t *testing.T) {
 	total := int(20 * ChunkSize) // 5 MiB -> 20 chunks of 256 KiB
 	payload := makePayload(total)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rng := r.Header.Get("Range"); rng != "" {
+			if s, _, ok := parseByteRange(rng, int64(total)); ok && s >= 4*ChunkSize && s < int64(total)-ChunkSize {
+				time.Sleep(30 * time.Millisecond)
+			}
+		}
 		http.ServeContent(w, r, "movie.mkv", time.Now(), bytes.NewReader(payload))
 	}))
 	defer srv.Close()

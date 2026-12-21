@@ -624,7 +624,31 @@ func (p *Proxy) streamUpstreamRange(
 				idleTimer.Reset(streamIdleTimeout)
 				madeProgress = true
 
-				wn, wErr := w.Write(sliceBuf[:n])
+				chunkData := sliceBuf[:n]
+				posBefore := *posPtr
+				nextPos := posBefore + int64(n)
+				nextServed := *bytesServedPtr + int64(n)
+
+				// Accumulate aligned full 256 KiB chunk (or final partial chunk) for disk cache
+				// and record playback progress BEFORE flushing bytes so callers observing EOF
+				// immediately see the committed chunk and updated playhead.
+				if collectingChunk >= 0 && int(posBefore/ChunkSize) == collectingChunk {
+					chunkBuf = append(chunkBuf, chunkData...)
+					expected := expectedChunkLen(collectingChunk, totalSize)
+					if len(chunkBuf) == expected {
+						_ = p.mgr.writeChunk(entry, collectingChunk, chunkBuf)
+						chunkBuf = chunkBuf[:0]
+						collectingChunk++
+					}
+				} else if nextPos%ChunkSize == 0 {
+					chunkBuf = chunkBuf[:0]
+					collectingChunk = int(nextPos / ChunkSize)
+				}
+
+				p.recordPlaybackProgress(posBefore, reqStart, reqEnd, totalSize, nextServed)
+				p.setActiveStreamChunk(int(nextPos / ChunkSize))
+
+				wn, wErr := w.Write(chunkData)
 				if flusher != nil {
 					flusher.Flush()
 				}
@@ -635,27 +659,8 @@ func (p *Proxy) streamUpstreamRange(
 					return wErr
 				}
 
-				chunkData := sliceBuf[:wn]
-				posBefore := *posPtr
 				*posPtr += int64(wn)
 				*bytesServedPtr += int64(wn)
-
-				// Accumulate aligned full 256 KiB chunk (or final partial chunk) for disk cache.
-				if collectingChunk >= 0 && int(posBefore/ChunkSize) == collectingChunk {
-					chunkBuf = append(chunkBuf, chunkData...)
-					expected := expectedChunkLen(collectingChunk, totalSize)
-					if len(chunkBuf) == expected {
-						_ = p.mgr.writeChunk(entry, collectingChunk, chunkBuf)
-						chunkBuf = chunkBuf[:0]
-						collectingChunk++
-					}
-				} else if *posPtr%ChunkSize == 0 {
-					chunkBuf = chunkBuf[:0]
-					collectingChunk = int(*posPtr / ChunkSize)
-				}
-
-				p.recordPlaybackProgress(posBefore, reqStart, reqEnd, totalSize, *bytesServedPtr)
-				p.setActiveStreamChunk(int(*posPtr / ChunkSize))
 
 				// If crossing onto a chunk already on disk, return so serve() reads from SSD.
 				if *posPtr <= reqEnd && *posPtr%ChunkSize == 0 && p.mgr.hasChunk(entry, int(*posPtr/ChunkSize)) {
