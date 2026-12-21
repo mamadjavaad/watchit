@@ -13,14 +13,27 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"watchit/internal/scraper"
 )
 
 const (
-	defaultWorkers = 3
-	maxRetries     = 3
+	defaultWorkers   = 2 // Safe for strict nginx limit_conn CDNs while keeping parallel acceleration.
+	demandRetryCount = 6
+	bgRetryCount     = 2
+	chunkIdleTimeout = 12 * time.Second
+	chunkMaxDuration = 45 * time.Second
 )
+
+var demandBackoffs = []time.Duration{
+	400 * time.Millisecond,
+	800 * time.Millisecond,
+	1200 * time.Millisecond,
+	2000 * time.Millisecond,
+	3000 * time.Millisecond,
+	4000 * time.Millisecond,
+}
 
 // DefaultHTTPClient returns an HTTP client tuned for range streaming and parallel chunk fetching.
 // It intentionally avoids a global Client.Timeout so long streams and pause-to-buffer never drop.
@@ -30,9 +43,9 @@ func DefaultHTTPClient() *http.Client {
 		DisableCompression:    true,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 25 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
 		MaxIdleConns:          16,
-		MaxIdleConnsPerHost:   8,
+		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       60 * time.Second,
 	}
 	return &http.Client{
@@ -55,14 +68,16 @@ func DefaultHTTPClient() *http.Client {
 }
 
 type chunkFlight struct {
-	done chan struct{}
-	data []byte
-	err  error
+	done     chan struct{}
+	data     []byte
+	err      error
+	waiters  int
+	promoted atomic.Bool // true when a demand reader is waiting on this flight
 }
 
 // Proxy relays a single media URL over 127.0.0.1 using Go's native TLS stack.
 // When upstream supports HTTP Range and a Manager is provided, it enables
-// 1 MiB disk caching with IDM-style parallel read-ahead workers and pause-to-buffer.
+// 512 KiB disk caching with a strictly bounded demand-first parallel worker pool.
 type Proxy struct {
 	mgr       *Manager
 	targetURL string
@@ -95,6 +110,7 @@ type Proxy struct {
 	activeWorkers   int
 	consecNetErrors int
 	readAheadChunks int
+	demand          map[int]*chunkFlight
 	inFlight        map[int]*chunkFlight
 	cooldown        map[int]time.Time
 	notifyCh        chan struct{}
@@ -149,13 +165,13 @@ func StartProxy(parentCtx context.Context, mgr *Manager, targetURL string, clien
 	}
 	ctx, cancel := context.WithCancel(baseCtx)
 
-	readAhead := 32
+	readAhead := 64 // 32 MiB default at 512 KiB chunks
 	if mgr != nil {
 		halfLimitChunks := int((mgr.LimitBytes() / ChunkSize) / 2)
-		if halfLimitChunks < 16 {
-			readAhead = 16
-		} else if halfLimitChunks > 128 {
-			readAhead = 128
+		if halfLimitChunks < 24 {
+			readAhead = 24
+		} else if halfLimitChunks > 192 {
+			readAhead = 192
 		} else {
 			readAhead = halfLimitChunks
 		}
@@ -173,6 +189,7 @@ func StartProxy(parentCtx context.Context, mgr *Manager, targetURL string, clien
 		cancel:          cancel,
 		maxWorkers:      defaultWorkers,
 		readAheadChunks: readAhead,
+		demand:          make(map[int]*chunkFlight),
 		inFlight:        make(map[int]*chunkFlight),
 		cooldown:        make(map[int]time.Time),
 		notifyCh:        make(chan struct{}),
@@ -201,7 +218,7 @@ func (p *Proxy) URL() string {
 	return p.localURL
 }
 
-// ActiveWorkers returns the current configured max concurrent fetcher workers (3 normally, 1 if throttled).
+// ActiveWorkers returns the current configured max concurrent fetcher workers (2 normally, 1 if throttled).
 func (p *Proxy) ActiveWorkers() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -354,7 +371,7 @@ func (p *Proxy) ensureProbed(reqCtx context.Context) {
 	if shouldStart {
 		for i := 0; i < defaultWorkers; i++ {
 			p.workerWG.Add(1)
-			go p.readAheadWorker(i)
+			go p.workerLoop(i)
 		}
 	}
 }
@@ -432,7 +449,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update playhead and wake read-ahead workers.
+	// Update playhead and wake workers.
 	p.updatePlayhead(int(start / ChunkSize))
 
 	flusher, canFlush := w.(http.Flusher)
@@ -526,34 +543,61 @@ func (p *Proxy) updatePlayhead(chunkIdx int) {
 	}
 }
 
-func (p *Proxy) readAheadWorker(workerID int) {
+// workerLoop executes ALL upstream chunk requests (both demand and read-ahead)
+// so total concurrent upstream connections NEVER exceed p.maxWorkers.
+func (p *Proxy) workerLoop(workerID int) {
 	defer p.workerWG.Done()
 	for {
 		if p.ctx.Err() != nil {
 			return
 		}
-		idx, fl := p.claimNextReadAhead(workerID)
+		idx, fl, isDemand := p.claimNextWork(workerID)
 		if idx < 0 {
 			if !p.waitNotify(p.ctx) {
 				return
 			}
 			continue
 		}
-		data, err := p.fetchChunkWithRetry(idx)
-		p.finishFlight(idx, fl, data, err, true)
+		data, err := p.fetchChunkWithRetry(idx, fl, isDemand)
+		p.finishFlight(idx, fl, data, err)
 	}
 }
 
-func (p *Proxy) claimNextReadAhead(workerID int) (int, *chunkFlight) {
+func (p *Proxy) claimNextWork(workerID int) (int, *chunkFlight, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.passthrough || p.entry == nil || p.numChunks <= 0 {
-		return -1, nil
+		return -1, nil, false
 	}
-	// Respect adaptive worker cap (drops to 1 if CDN throttles).
+	// Strictly respect adaptive worker cap (2 normally, 1 if CDN throttles).
 	if workerID >= p.maxWorkers {
-		return -1, nil
+		return -1, nil, false
 	}
+
+	// Priority 1: serve queued demand chunks (lowest chunk index first).
+	if len(p.demand) > 0 {
+		bestIdx := -1
+		var bestFl *chunkFlight
+		for idx, fl := range p.demand {
+			if _, busy := p.inFlight[idx]; busy {
+				continue
+			}
+			if bestIdx < 0 || idx < bestIdx {
+				bestIdx = idx
+				bestFl = fl
+			}
+		}
+		if bestIdx >= 0 {
+			delete(p.demand, bestIdx)
+			p.inFlight[bestIdx] = bestFl
+			p.activeWorkers++
+			return bestIdx, bestFl, true
+		}
+		// All demand entries are already inFlight; yield rather than competing with read-ahead.
+		return -1, nil, false
+	}
+
+	// Priority 2: read ahead only when no demand chunks are waiting.
 	start := p.currentChunk
 	if start < 0 {
 		start = 0
@@ -573,11 +617,12 @@ func (p *Proxy) claimNextReadAhead(workerID int) (int, *chunkFlight) {
 		fl := &chunkFlight{done: make(chan struct{})}
 		p.inFlight[idx] = fl
 		p.activeWorkers++
-		return idx, fl
+		return idx, fl, false
 	}
-	return -1, nil
+	return -1, nil, false
 }
 
+// ensureChunk returns cached bytes or enqueues a high-priority demand request into the bounded worker pool.
 func (p *Proxy) ensureChunk(reqCtx context.Context, idx int) ([]byte, error) {
 	p.mu.Lock()
 	entry := p.entry
@@ -587,42 +632,74 @@ func (p *Proxy) ensureChunk(reqCtx context.Context, idx int) ([]byte, error) {
 		return data, nil
 	}
 
+	var fl *chunkFlight
+	needWake := false
 	p.mu.Lock()
-	if fl, busy := p.inFlight[idx]; busy {
-		p.mu.Unlock()
-		select {
-		case <-fl.done:
-			return fl.data, fl.err
-		case <-reqCtx.Done():
-			return nil, reqCtx.Err()
-		case <-p.ctx.Done():
-			return nil, p.ctx.Err()
-		}
+	if existing, busy := p.inFlight[idx]; busy {
+		fl = existing
+		fl.waiters++
+		fl.promoted.Store(true)
+	} else if existing, queued := p.demand[idx]; queued {
+		fl = existing
+		fl.waiters++
+		fl.promoted.Store(true)
+	} else {
+		fl = &chunkFlight{done: make(chan struct{}), waiters: 1}
+		fl.promoted.Store(true)
+		p.demand[idx] = fl
+		needWake = true
 	}
-	fl := &chunkFlight{done: make(chan struct{})}
-	p.inFlight[idx] = fl
-	p.activeWorkers++
 	p.mu.Unlock()
 
-	// Wake background read-ahead workers for chunks ahead of demand.
-	p.broadcast()
+	if needWake {
+		p.broadcast()
+	}
 
-	data, err := p.fetchChunkWithRetry(idx)
-	p.finishFlight(idx, fl, data, err, false)
-	return data, err
+	select {
+	case <-fl.done:
+		p.mu.Lock()
+		if fl.waiters > 0 {
+			fl.waiters--
+		}
+		p.mu.Unlock()
+		return fl.data, fl.err
+	case <-reqCtx.Done():
+		p.mu.Lock()
+		if fl.waiters > 0 {
+			fl.waiters--
+		}
+		if fl.waiters == 0 && p.demand[idx] == fl {
+			delete(p.demand, idx)
+		}
+		p.mu.Unlock()
+		return nil, reqCtx.Err()
+	case <-p.ctx.Done():
+		p.mu.Lock()
+		if fl.waiters > 0 {
+			fl.waiters--
+		}
+		if fl.waiters == 0 && p.demand[idx] == fl {
+			delete(p.demand, idx)
+		}
+		p.mu.Unlock()
+		return nil, p.ctx.Err()
+	}
 }
 
-func (p *Proxy) finishFlight(idx int, fl *chunkFlight, data []byte, err error, isBackground bool) {
+func (p *Proxy) finishFlight(idx int, fl *chunkFlight, data []byte, err error) {
 	fl.data = data
 	fl.err = err
 	close(fl.done)
 
 	p.mu.Lock()
 	delete(p.inFlight, idx)
+	if p.demand[idx] == fl {
+		delete(p.demand, idx)
+	}
 	if p.activeWorkers > 0 {
 		p.activeWorkers--
 	}
-	if err != nil && isBackground {
+	if err != nil && !fl.promoted.Load() {
 		p.cooldown[idx] = time.Now().Add(2 * time.Second)
 	} else if err == nil {
 		delete(p.cooldown, idx)
@@ -632,7 +709,7 @@ func (p *Proxy) finishFlight(idx int, fl *chunkFlight, data []byte, err error, i
 	p.broadcast()
 }
 
-func (p *Proxy) throttleDown(reason string) {
+func (p *Proxy) throttleDown() {
 	p.mu.Lock()
 	dropped := false
 	if p.maxWorkers > 1 {
@@ -640,7 +717,6 @@ func (p *Proxy) throttleDown(reason string) {
 		dropped = true
 	}
 	p.mu.Unlock()
-	_ = reason
 	if dropped {
 		p.broadcast()
 	}
@@ -650,7 +726,7 @@ func (p *Proxy) throttleDown(reason string) {
 	}
 }
 
-func (p *Proxy) fetchChunkWithRetry(idx int) ([]byte, error) {
+func (p *Proxy) fetchChunkWithRetry(idx int, fl *chunkFlight, isDemand bool) ([]byte, error) {
 	p.mu.Lock()
 	totalSize := p.totalSize
 	entry := p.entry
@@ -667,13 +743,23 @@ func (p *Proxy) fetchChunkWithRetry(idx int) ([]byte, error) {
 	expectedLen := int(end - start + 1)
 
 	var lastErr error
-	for attempt := 0; attempt < maxRetries; attempt++ {
+	for attempt := 0; ; attempt++ {
+		limit := bgRetryCount
+		if isDemand || fl.promoted.Load() {
+			limit = demandRetryCount
+		}
+		if attempt >= limit {
+			break
+		}
 		if p.ctx.Err() != nil {
 			return nil, p.ctx.Err()
 		}
 
-		req, err := http.NewRequestWithContext(p.ctx, http.MethodGet, p.targetURL, nil)
+		// Per-attempt ceiling + per-read idle stall watchdog so half-open CDN sockets never hang forever.
+		attemptCtx, attemptCancel := context.WithTimeout(p.ctx, chunkMaxDuration)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, p.targetURL, nil)
 		if err != nil {
+			attemptCancel()
 			return nil, err
 		}
 		req.Header.Set("User-Agent", scraper.UserAgent)
@@ -681,6 +767,7 @@ func (p *Proxy) fetchChunkWithRetry(idx int) ([]byte, error) {
 
 		resp, err := p.client.Do(req)
 		if err != nil {
+			attemptCancel()
 			lastErr = err
 			if p.ctx.Err() != nil {
 				return nil, p.ctx.Err()
@@ -690,50 +777,51 @@ func (p *Proxy) fetchChunkWithRetry(idx int) ([]byte, error) {
 			shouldThrottle := p.consecNetErrors >= 2 && p.maxWorkers > 1
 			p.mu.Unlock()
 			if shouldThrottle {
-				p.throttleDown("network_reset")
+				p.throttleDown()
 			} else {
-				select {
-				case <-time.After(350 * time.Millisecond):
-				case <-p.ctx.Done():
-					return nil, p.ctx.Err()
-				}
+				sleepCtx(p.ctx, retryBackoff(attempt, isDemand || fl.promoted.Load()))
 			}
 			continue
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == 509 {
 			_ = resp.Body.Close()
+			attemptCancel()
 			lastErr = fmt.Errorf("upstream HTTP %d", resp.StatusCode)
-			p.throttleDown(lastErr.Error())
+			p.throttleDown()
+			if isDemand || fl.promoted.Load() {
+				sleepCtx(p.ctx, retryBackoff(attempt, true))
+			}
 			continue
+		}
+		if resp.StatusCode == http.StatusOK && start > 0 {
+			// Server ignored Range header for a non-zero offset; don't drain gigabytes.
+			_ = resp.Body.Close()
+			attemptCancel()
+			return nil, fmt.Errorf("upstream ignored Range header (HTTP 200) for chunk %d", idx)
 		}
 		if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
+			attemptCancel()
 			return nil, fmt.Errorf("upstream HTTP %d for chunk %d", resp.StatusCode, idx)
 		}
 
 		buf := make([]byte, expectedLen)
-		var n int
-		if resp.StatusCode == http.StatusOK {
-			// Rare CDN fallback: returned 200 OK instead of 206; skip to start if needed.
-			if start > 0 {
-				if _, skipErr := io.CopyN(io.Discard, resp.Body, start); skipErr != nil {
-					_ = resp.Body.Close()
-					lastErr = skipErr
-					continue
-				}
-			}
-			n, err = io.ReadFull(resp.Body, buf)
-		} else {
-			n, err = io.ReadFull(resp.Body, buf)
-		}
+		n, rErr := readChunkWithIdleTimeout(resp.Body, buf, attemptCancel)
 		_ = resp.Body.Close()
-		if err != nil && err != io.ErrUnexpectedEOF {
-			lastErr = err
+		attemptCancel()
+
+		if rErr != nil && rErr != io.ErrUnexpectedEOF {
+			lastErr = rErr
+			if p.ctx.Err() != nil {
+				return nil, p.ctx.Err()
+			}
+			sleepCtx(p.ctx, retryBackoff(attempt, isDemand || fl.promoted.Load()))
 			continue
 		}
 		if n != expectedLen {
 			lastErr = fmt.Errorf("short chunk %d: got %d want %d", idx, n, expectedLen)
+			sleepCtx(p.ctx, retryBackoff(attempt, isDemand || fl.promoted.Load()))
 			continue
 		}
 
@@ -743,6 +831,55 @@ func (p *Proxy) fetchChunkWithRetry(idx int) ([]byte, error) {
 		return buf[:n], nil
 	}
 	return nil, lastErr
+}
+
+func readChunkWithIdleTimeout(body io.Reader, dst []byte, cancelAttempt context.CancelFunc) (int, error) {
+	idleTimer := time.AfterFunc(chunkIdleTimeout, cancelAttempt)
+	defer idleTimer.Stop()
+
+	total := 0
+	for total < len(dst) {
+		n, err := body.Read(dst[total:])
+		if n > 0 {
+			total += n
+			idleTimer.Reset(chunkIdleTimeout)
+		}
+		if err != nil {
+			if err == io.EOF {
+				if total == len(dst) {
+					return total, nil
+				}
+				return total, io.ErrUnexpectedEOF
+			}
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func retryBackoff(attempt int, isDemand bool) time.Duration {
+	if !isDemand {
+		return 600 * time.Millisecond
+	}
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt >= len(demandBackoffs) {
+		return demandBackoffs[len(demandBackoffs)-1]
+	}
+	return demandBackoffs[attempt]
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 func parseTotalSizeFromContentRange(cr string) (int64, bool) {
@@ -770,7 +907,6 @@ func parseByteRange(hdr string, totalSize int64) (start, end int64, ok bool) {
 		return 0, 0, false
 	}
 	spec := strings.TrimSpace(hdr[6:])
-	// Only single byte range supported.
 	if comma := strings.IndexByte(spec, ','); comma >= 0 {
 		spec = strings.TrimSpace(spec[:comma])
 	}
@@ -785,7 +921,6 @@ func parseByteRange(hdr string, totalSize int64) (start, end int64, ok bool) {
 		return 0, 0, false
 	}
 	if left == "" {
-		// Suffix range: bytes=-500
 		suf, err := strconv.ParseInt(right, 10, 64)
 		if err != nil || suf <= 0 {
 			return 0, 0, false

@@ -16,10 +16,11 @@ import (
 	"watchit/internal/settings"
 )
 
-// ChunkSize is the fixed size of each on-disk cache chunk (1 MiB).
+// ChunkSize is the fixed size of each on-disk cache chunk (512 KiB).
+// Smaller chunks speed up first-frame start, seek responsiveness, and worker handoff.
 // Using discrete chunk files prevents NTFS/FAT32 sparse-file zero-fill traps
 // and enforces exact disk usage accounting across Windows, macOS, and Android.
-const ChunkSize int64 = 1 << 20
+const ChunkSize int64 = 512 << 10
 
 const (
 	metaFileName  = "meta.json"

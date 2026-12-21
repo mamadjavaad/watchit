@@ -288,3 +288,83 @@ func TestManagerLRUEvictionAndClear(t *testing.T) {
 		t.Fatalf("expected empty cache after Clear, got %+v", st)
 	}
 }
+
+func TestProxyRespectsStrictWorkerCapAndRecoversFrom503(t *testing.T) {
+	payload := makePayload(int(4*ChunkSize + 1000)) // 5 chunks
+	var active atomic.Int64
+	var peak atomic.Int64
+	var injected503 atomic.Int64
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=0-0" {
+			http.ServeContent(w, r, "cap.mkv", time.Now(), bytes.NewReader(payload))
+			return
+		}
+		cur := active.Add(1)
+		defer active.Add(-1)
+		for {
+			prev := peak.Load()
+			if cur <= prev || peak.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		// Inject two transient 503s to verify demand retry + adaptive throttle.
+		if injected503.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+		http.ServeContent(w, r, "cap.mkv", time.Now(), bytes.NewReader(payload))
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(t.TempDir(), 500)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	p, err := StartProxy(ctx, mgr, srv.URL+"/cap.mkv", srv.Client())
+	if err != nil {
+		t.Fatalf("StartProxy: %v", err)
+	}
+	defer p.Close()
+
+	// Fire 2 simultaneous range reads spanning multiple chunks.
+	errCh := make(chan error, 2)
+	readRange := func(start, end int) {
+		req, _ := http.NewRequest(http.MethodGet, p.URL(), nil)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		want := payload[start : end+1]
+		if !bytes.Equal(body, want) {
+			errCh <- fmt.Errorf("mismatch for %d-%d: got %d want %d", start, end, len(body), len(want))
+			return
+		}
+		errCh <- nil
+	}
+
+	go readRange(0, int(2*ChunkSize)-1)
+	go readRange(int(2*ChunkSize), len(payload)-1)
+
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent range read failed: %v", err)
+		}
+	}
+
+	if gotPeak := peak.Load(); gotPeak > int64(defaultWorkers) {
+		t.Fatalf("upstream concurrency exceeded worker cap: peak=%d cap=%d", gotPeak, defaultWorkers)
+	}
+	if w := p.ActiveWorkers(); w != 1 {
+		t.Fatalf("expected adaptive fallback to 1 worker after 503s, got %d", w)
+	}
+}

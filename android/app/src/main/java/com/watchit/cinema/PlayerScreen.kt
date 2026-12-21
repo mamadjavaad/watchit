@@ -181,6 +181,7 @@ fun PlayerScreen(
     var durationSec by remember { mutableDoubleStateOf(0.0) }
     var bufferedFrac by remember { mutableFloatStateOf(0f) }
     var activeProxyToken by remember { mutableStateOf("") }
+    var pendingResumeMs by remember { mutableLongStateOf(-1L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var speed by remember { mutableFloatStateOf(1.0f) }
@@ -246,7 +247,7 @@ fun PlayerScreen(
             .setUserAgent(WatchItCore.userAgent())
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(25_000)
+            .setReadTimeoutMs(40_000)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 90_000, 1_500, 2_500)
             .build()
@@ -387,9 +388,12 @@ fun PlayerScreen(
         isBuffering = true
         bufferedFrac = 0f
         autoPickedPersianSub = false
-        val startMs = if (item.url == launch.playlist.getOrNull(launch.playlistIdx)?.url && launch.startPositionSec > 1.0) {
-            (launch.startPositionSec * 1000.0).toLong()
-        } else 0L
+        val startMs = when {
+            pendingResumeMs >= 0L -> pendingResumeMs.also { pendingResumeMs = -1L }
+            item.url == launch.playlist.getOrNull(launch.playlistIdx)?.url && launch.startPositionSec > 1.0 ->
+                (launch.startPositionSec * 1000.0).toLong()
+            else -> 0L
+        }
 
         if (activeProxyToken.isNotBlank()) {
             WatchItCore.stopStreamProxy(activeProxyToken)
@@ -918,16 +922,35 @@ fun PlayerScreen(
                                                             showQualityDialog = false
                                                             if (idx != activeQualityIdx) {
                                                                 val resumeMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                                                val prevUrl = currentItem?.url
+                                                                pendingResumeMs = resumeMs
                                                                 activeQualityIdx = idx
                                                                 if (opt.playlist.isNotEmpty()) {
                                                                     playlist = opt.playlist
                                                                     playlistIdx = opt.playlistIdx.coerceIn(0, opt.playlist.lastIndex)
                                                                 }
-                                                                exoPlayer.setMediaItem(MediaItem.fromUri(opt.item.url), resumeMs)
-                                                                exoPlayer.prepare()
-                                                                exoPlayer.playWhenReady = true
                                                                 persistProgress(resumeMs / 1000.0)
                                                                 onToast("تغییر کیفیت به ${opt.shortLabel}")
+                                                                // Fallback if playlist didn't change currentItem.url
+                                                                if (playlist.getOrNull(playlistIdx)?.url == prevUrl) {
+                                                                    pendingResumeMs = -1L
+                                                                    scope.launch {
+                                                                        if (activeProxyToken.isNotBlank()) {
+                                                                            WatchItCore.stopStreamProxy(activeProxyToken)
+                                                                            activeProxyToken = ""
+                                                                        }
+                                                                        val playUrl = try {
+                                                                            val handle = WatchItCore.startStreamProxy(opt.item.url)
+                                                                            activeProxyToken = handle.token
+                                                                            handle.localUrl.ifBlank { opt.item.url }
+                                                                        } catch (_: Exception) {
+                                                                            opt.item.url
+                                                                        }
+                                                                        exoPlayer.setMediaItem(MediaItem.fromUri(playUrl), resumeMs)
+                                                                        exoPlayer.prepare()
+                                                                        exoPlayer.playWhenReady = true
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                         .padding(horizontal = 12.dp, vertical = 10.dp),

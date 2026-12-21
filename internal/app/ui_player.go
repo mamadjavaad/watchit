@@ -106,7 +106,7 @@ func (a *App) renderPlayer() {
 		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 13, a.getHover("pl:retry"), true, accent)
 		a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 13, a.getHover("pl:copy"), false, accent)
 		a.registerHit("pl:retry", retryR, true, func(_, _ float32) {
-			a.player.Open(snap.URL, snap.Title)
+			a.player.OpenAt(snap.URL, snap.Title, snap.Position)
 		})
 		a.registerHit("pl:copy", copyR, true, func(_, _ float32) {
 			winui.SetClipboard(snap.URL)

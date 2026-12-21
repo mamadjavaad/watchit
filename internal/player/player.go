@@ -991,8 +991,33 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 		readBuf := p.backBuf[:frameBytes]
 		p.frameMu.Unlock()
 
+		// Watchdog: if decoding stalls for >1.2s while playing, flip to StateLoading
+		// so the user sees "در حال آماده سازی..." instead of a silent frozen frame.
+		var stallTimer *time.Timer
+		var stalledFlag bool
+		var readDone bool
+		if firstFrame {
+			stallTimer = time.AfterFunc(1200*time.Millisecond, func() {
+				p.mu.Lock()
+				if !readDone && p.sessionGen == gen && p.state == StatePlaying && ctx.Err() == nil {
+					p.state = StateLoading
+					stalledFlag = true
+					p.mu.Unlock()
+					p.notifyState()
+					return
+				}
+				p.mu.Unlock()
+			})
+		}
+
 		_, rErr := io.ReadFull(stdout, readBuf)
+		if stallTimer != nil {
+			stallTimer.Stop()
+		}
 		if rErr != nil {
+			p.mu.Lock()
+			readDone = true
+			p.mu.Unlock()
 			break
 		}
 
@@ -1006,6 +1031,19 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 			}
 			p.mu.Unlock()
 			p.notifyState()
+		} else {
+			p.mu.Lock()
+			readDone = true
+			wasStalled := stalledFlag && p.sessionGen == gen && p.state == StateLoading
+			if wasStalled {
+				p.state = StatePlaying
+				wallStart = time.Now().Add(-time.Duration(float64(frameIdx)/fps/speed*float64(time.Second)))
+				pausedDur = 0
+			}
+			p.mu.Unlock()
+			if wasStalled {
+				p.notifyState()
+			}
 		}
 
 		framePTS := seekSec + float64(frameIdx)/fps
@@ -1082,7 +1120,19 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 				p.state = StateError
 				p.errorMsg = msg
 			} else if firstFrame {
-				p.state = StateEnded
+				// Guard against premature EOF when the CDN/proxy dropped before the end of the file.
+				if info.Duration > 15 && p.position < info.Duration-10 {
+					msg := strings.TrimSpace(stderrBuf.String())
+					if strings.Contains(msg, "503") {
+						msg = "HTTP 503: Turn off VPN to stream from Iran CDN."
+					} else if msg == "" {
+						msg = "اتصال پخش قطع شد — روی تلاش مجدد کلیک کنید"
+					}
+					p.state = StateError
+					p.errorMsg = msg
+				} else {
+					p.state = StateEnded
+				}
 			}
 		}
 	}

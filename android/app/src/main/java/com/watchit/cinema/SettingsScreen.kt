@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -29,14 +32,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -52,6 +67,16 @@ private fun formatBytesLabel(bytes: Long): String {
 
 private fun formatLimitMbLabel(limitMb: Int): String {
     return if (limitMb >= 1024 && limitMb % 1024 == 0) "${limitMb / 1024} GB" else "$limitMb MB"
+}
+
+private fun normalizeDigitsToAscii(s: String): String = buildString {
+    for (ch in s) {
+        when (ch) {
+            in '0'..'9' -> append(ch)
+            in '\u06F0'..'\u06F9' -> append(('0'.code + (ch.code - '\u06F0'.code)).toChar())
+            in '\u0660'..'\u0669' -> append(('0'.code + (ch.code - '\u0660'.code)).toChar())
+        }
+    }
 }
 
 private val SettingsSubSwatches = listOf(
@@ -75,7 +100,20 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val preset = theme.preset
+    val focusManager = LocalFocusManager.current
     val limitMb = current.cacheLimitMb.coerceIn(100, 10240)
+    var limitInputText by remember(limitMb) { mutableStateOf(limitMb.toString()) }
+    var limitInputFocused by remember { mutableStateOf(false) }
+
+    fun commitLimitInput() {
+        val parsed = normalizeDigitsToAscii(limitInputText).toIntOrNull()
+        val clamped = (parsed ?: limitMb).coerceIn(100, 10240)
+        limitInputText = clamped.toString()
+        if (clamped != limitMb) {
+            onUpdateCacheLimit(clamped)
+        }
+    }
+
     val limitBytes = limitMb.toLong() * 1024L * 1024L
     val usedRatio = if (limitBytes > 0L) (cacheStats.usedBytes.toFloat() / limitBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
@@ -172,73 +210,106 @@ fun SettingsScreen(
                         }
 
                         Spacer(Modifier.height(14.dp))
-                        val limitPresets = listOf(250 to "250M", 500 to "500M", 1024 to "1G", 2048 to "2G", 4096 to "4G")
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            limitPresets.forEach { (mb, label) ->
-                                val active = limitMb == mb
+                        // Single unified editable cache limit control: [ -100 | <input> MB | +100 ]
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x0EFFFFFF))
+                                    .border(
+                                        width = if (limitInputFocused) 1.5.dp else 1.dp,
+                                        color = if (limitInputFocused) preset.hover else ColBorderHi,
+                                        shape = RoundedCornerShape(14.dp),
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(17.dp))
-                                        .background(if (active) presetBrush(preset) else SolidColor(Color(0x12FFFFFF)))
-                                        .border(1.dp, if (active) preset.hover else ColBorder, RoundedCornerShape(17.dp))
-                                        .clickable { onUpdateCacheLimit(mb) },
+                                        .width(70.dp)
+                                        .height(44.dp)
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            val next = (limitMb - 100).coerceAtLeast(100)
+                                            limitInputText = next.toString()
+                                            onUpdateCacheLimit(next)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        text = label,
-                                        color = if (active) preset.onAccent else ColTextMuted,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp,
-                                    )
+                                    Text("−100", color = ColTextMuted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0x14FFFFFF))
-                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
-                                    .clickable { onUpdateCacheLimit((limitMb - 100).coerceAtLeast(100)) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("−100", color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0x0AFFFFFF))
-                                    .border(1.dp, ColBorder, RoundedCornerShape(18.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(formatLimitMbLabel(limitMb), color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0x14FFFFFF))
-                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
-                                    .clickable { onUpdateCacheLimit((limitMb + 100).coerceAtMost(10240)) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("+100", color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(24.dp)
+                                        .background(ColBorder),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    BasicTextField(
+                                        value = limitInputText,
+                                        onValueChange = { raw ->
+                                            val digits = normalizeDigitsToAscii(raw).take(5)
+                                            limitInputText = digits
+                                        },
+                                        singleLine = true,
+                                        cursorBrush = SolidColor(preset.hover),
+                                        textStyle = TextStyle(
+                                            color = ColText,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            textAlign = TextAlign.Center,
+                                        ),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done,
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                commitLimitInput()
+                                                focusManager.clearFocus()
+                                            },
+                                        ),
+                                        modifier = Modifier
+                                            .width(74.dp)
+                                            .onFocusChanged { st ->
+                                                val wasFocused = limitInputFocused
+                                                limitInputFocused = st.isFocused
+                                                if (wasFocused && !st.isFocused) {
+                                                    commitLimitInput()
+                                                }
+                                            },
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("MB", color = ColTextDim, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(24.dp)
+                                        .background(ColBorder),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(70.dp)
+                                        .height(44.dp)
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            val next = (limitMb + 100).coerceAtMost(10240)
+                                            limitInputText = next.toString()
+                                            onUpdateCacheLimit(next)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("+100", color = ColTextMuted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
                             }
                         }
 

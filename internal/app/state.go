@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,12 +70,15 @@ type App struct {
 	height   int
 	dpiScale float32
 
-	settings   settings.Settings
-	theme      ThemeState
-	cacheStats mediacache.Stats
-	launchAt   time.Time
-	splashFade float32
-	splashDone bool
+	settings          settings.Settings
+	theme             ThemeState
+	cacheStats        mediacache.Stats
+	cacheInputFocused bool
+	cacheInputText    string
+	cacheInputRect    winui.Rect
+	launchAt          time.Time
+	splashFade        float32
+	splashDone        bool
 
 	view    ViewKind
 	history []navEntry
@@ -171,9 +175,10 @@ type App struct {
 func NewApp() *App {
 	cfg := settings.Load()
 	a := &App{
-		scraper:       scraper.NewClient(),
-		settings:      cfg,
-		theme:         resolveTheme(cfg),
+		scraper:        scraper.NewClient(),
+		settings:       cfg,
+		theme:          resolveTheme(cfg),
+		cacheInputText: strconv.Itoa(cfg.CacheLimitMB),
 		rowScrollX:    make(map[string]float32),
 		rowTargetX:    make(map[string]float32),
 		hoverAnim:     make(map[string]float32),
@@ -226,6 +231,8 @@ func (a *App) openSettings() {
 	a.pushHistory()
 	a.view = ViewSettings
 	a.searchFocused = false
+	a.cacheInputFocused = false
+	a.cacheInputText = strconv.Itoa(a.settings.CacheLimitMB)
 	a.scrollY = 0
 	a.targetScrollY = 0
 	a.refreshCacheStats()
@@ -233,9 +240,46 @@ func (a *App) openSettings() {
 	winui.RequestRedraw()
 }
 
+func normalizeDigitsASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r >= '۰' && r <= '۹':
+			b.WriteRune('0' + (r - '۰'))
+		case r >= '٠' && r <= '٩':
+			b.WriteRune('0' + (r - '٠'))
+		}
+	}
+	return b.String()
+}
+
+func (a *App) commitCacheInput() {
+	cleaned := normalizeDigitsASCII(strings.TrimSpace(a.cacheInputText))
+	val, err := strconv.Atoi(cleaned)
+	if err != nil {
+		a.cacheInputText = strconv.Itoa(a.settings.CacheLimitMB)
+		return
+	}
+	if val < settings.MinCacheLimitMB {
+		val = settings.MinCacheLimitMB
+	} else if val > settings.MaxCacheLimitMB {
+		val = settings.MaxCacheLimitMB
+	}
+	a.cacheInputText = strconv.Itoa(val)
+	if val != a.settings.CacheLimitMB {
+		next := a.settings
+		next.CacheLimitMB = val
+		a.applySettings(next)
+	}
+}
+
 func (a *App) applySettings(s settings.Settings) {
 	a.settings = s
 	a.theme = resolveTheme(s)
+	a.cacheInputText = strconv.Itoa(s.CacheLimitMB)
 	a.player.SetCacheLimitMB(s.CacheLimitMB)
 	a.refreshCacheStats()
 	winui.SetAnimTimer(true)
@@ -988,6 +1032,10 @@ func (a *App) pushHistory() {
 }
 
 func (a *App) goBack() {
+	if a.view == ViewSettings && a.cacheInputFocused {
+		a.commitCacheInput()
+		a.cacheInputFocused = false
+	}
 	if a.view == ViewPlayer {
 		a.syncActiveWatchProgress(true)
 		a.activeWatch = nil
@@ -1230,7 +1278,7 @@ func (a *App) stepAnimations(dt float32) bool {
 		}
 	}
 
-	if a.searchFocused {
+	if a.searchFocused || (a.view == ViewSettings && a.cacheInputFocused) {
 		active = true
 	}
 	if a.toastMsg != "" && time.Now().Before(a.toastUntil) {
@@ -1423,6 +1471,22 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 		winui.RequestRedraw()
 	}
 
+	if a.view == ViewSettings {
+		wasCacheFocused := a.cacheInputFocused
+		if a.cacheInputRect.Contains(x, y) {
+			a.cacheInputFocused = true
+		} else if wasCacheFocused {
+			a.commitCacheInput()
+			a.cacheInputFocused = false
+		}
+		if wasCacheFocused != a.cacheInputFocused {
+			winui.SetAnimTimer(true)
+			winui.RequestRedraw()
+		}
+	} else {
+		a.cacheInputFocused = false
+	}
+
 	for i := len(a.hitBoxes) - 1; i >= 0; i-- {
 		hb := a.hitBoxes[i]
 		if hb.rect.Contains(x, y) && hb.onClick != nil {
@@ -1538,6 +1602,29 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		return
 	}
 
+	if a.view == ViewSettings && a.cacheInputFocused {
+		switch vk {
+		case winui.VKBack:
+			runes := []rune(a.cacheInputText)
+			if len(runes) > 0 {
+				a.cacheInputText = string(runes[:len(runes)-1])
+			}
+			winui.RequestRedraw()
+			return
+		case winui.VKReturn:
+			a.commitCacheInput()
+			a.cacheInputFocused = false
+			winui.RequestRedraw()
+			return
+		case winui.VKEscape:
+			a.cacheInputText = strconv.Itoa(a.settings.CacheLimitMB)
+			a.cacheInputFocused = false
+			winui.RequestRedraw()
+			return
+		}
+		return
+	}
+
 	if a.searchFocused {
 		switch vk {
 		case winui.VKBack:
@@ -1612,6 +1699,24 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 }
 
 func (a *App) OnChar(r rune) {
+	if a.view == ViewSettings && a.cacheInputFocused {
+		var digit rune
+		switch {
+		case r >= '0' && r <= '9':
+			digit = r
+		case r >= '۰' && r <= '۹':
+			digit = '0' + (r - '۰')
+		case r >= '٠' && r <= '٩':
+			digit = '0' + (r - '٠')
+		default:
+			return
+		}
+		if len(a.cacheInputText) < 5 {
+			a.cacheInputText += string(digit)
+			winui.RequestRedraw()
+		}
+		return
+	}
 	if a.view == ViewPlayer || !a.searchFocused {
 		return
 	}

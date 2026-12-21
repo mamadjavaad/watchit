@@ -5,6 +5,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"time"
 	"watchit/internal/settings"
 	"watchit/internal/winui"
 )
@@ -82,21 +83,10 @@ func (a *App) renderSettings() {
 		}
 	}
 
-	presets := []struct {
-		mb    int
-		label string
-	}{
-		{250, "250 MB"},
-		{500, "500 MB"},
-		{1024, "1 GB"},
-		{2048, "2 GB"},
-		{4096, "4 GB"},
-	}
-
 	compactCache := innerW < 520
-	cacheCardH := float32(246)
+	cacheCardH := float32(204)
 	if compactCache {
-		cacheCardH = 294
+		cacheCardH = 250
 	}
 	cacheCard := winui.Rect{X: contentX, Y: y, W: contentW, H: cacheCardH}
 	a.drawGlassPanel(cacheCard, 16, 0.16, a.theme.Preset.Glow)
@@ -128,39 +118,73 @@ func (a *App) renderSettings() {
 		}
 		winui.FillRoundedRect(winui.Rect{X: cx, Y: cy, W: fillW, H: 8}, 4, accent)
 	}
-	cy += 20
+	cy += 22
 
-	// Presets row
-	pGap := float32(8)
-	pW := (innerW - pGap*float32(len(presets)-1)) / float32(len(presets))
-	pH := float32(34)
-	for i, pr := range presets {
-		px := cx + float32(i)*(pW+pGap)
-		prRect := winui.Rect{X: px, Y: cy, W: pW, H: pH}
-		active := limitMB == pr.mb
-		id := fmt.Sprintf("set:cache:p:%d", pr.mb)
-		a.drawPillButton(prRect, pr.label, -1, 12, a.getHover(id), active, accent)
-		mb := pr.mb
-		a.registerHit(id, prRect, true, func(_, _ float32) {
-			next := a.settings
-			next.CacheLimitMB = mb
-			a.applySettings(next)
-		})
+	// Single unified editable cache limit control: [ -100 | <input> MB | +100 ] + Clear button
+	clearW := float32(148)
+	ctrlH := float32(42)
+	ctrlW := innerW - clearW - 14
+	if compactCache {
+		ctrlW = innerW
+	} else if ctrlW > 300 {
+		ctrlW = 300
 	}
-	cy += pH + 14
+	ctrlR := winui.Rect{X: cx, Y: cy, W: ctrlW, H: ctrlH}
+	borderCol := ColBorderHi
+	borderW := float32(1.0)
+	if a.cacheInputFocused {
+		borderCol = accent.WithAlpha(0.92)
+		borderW = 1.6
+	}
+	winui.FillRoundedRect(ctrlR, 14, winui.RGBA(255, 255, 255, 0.05))
+	winui.StrokeRoundedRect(ctrlR, 14, borderW, borderCol)
 
-	// Stepper (-100 / value / +100) + Clear button
-	stepH := float32(36)
-	minusR := winui.Rect{X: cx, Y: cy, W: 72, H: stepH}
-	valR := winui.Rect{X: cx + 78, Y: cy, W: 100, H: stepH}
-	plusR := winui.Rect{X: cx + 184, Y: cy, W: 72, H: stepH}
-	a.drawPillButton(minusR, "− 100", -1, 12, a.getHover("set:cache:dec"), false, accent)
-	winui.FillRoundedRect(valR, 18, winui.RGBA(255, 255, 255, 0.06))
-	winui.StrokeRoundedRect(valR, 18, 1.0, ColBorder)
-	winui.DrawText(formatLimitLabel(limitMB), valR, 12.5, 600, ColText, winui.AlignCenter, winui.VAlignCenter, false, false)
-	a.drawPillButton(plusR, "+ 100", -1, 12, a.getHover("set:cache:inc"), false, accent)
+	btnSegW := float32(66)
+	minusR := winui.Rect{X: ctrlR.X, Y: ctrlR.Y, W: btnSegW, H: ctrlH}
+	plusR := winui.Rect{X: ctrlR.X + ctrlW - btnSegW, Y: ctrlR.Y, W: btnSegW, H: ctrlH}
+	inputR := winui.Rect{X: minusR.X + btnSegW, Y: ctrlR.Y, W: ctrlW - btnSegW*2, H: ctrlH}
+	a.cacheInputRect = inputR
 
+	// Hover highlights for -100 / +100 segments inside the unified bar
+	decHov := a.getHover("set:cache:dec")
+	if decHov > 0.02 {
+		winui.FillRoundedRect(winui.Rect{X: minusR.X + 2, Y: minusR.Y + 2, W: btnSegW - 2, H: ctrlH - 4}, 12, winui.RGBA(255, 255, 255, 0.09*decHov))
+	}
+	incHov := a.getHover("set:cache:inc")
+	if incHov > 0.02 {
+		winui.FillRoundedRect(winui.Rect{X: plusR.X, Y: plusR.Y + 2, W: btnSegW - 2, H: ctrlH - 4}, 12, winui.RGBA(255, 255, 255, 0.09*incHov))
+	}
+
+	// Hairline dividers separating segments
+	winui.FillRect(winui.Rect{X: minusR.X + btnSegW, Y: ctrlR.Y + 9, W: 1, H: ctrlH - 18}, ColBorder)
+	winui.FillRect(winui.Rect{X: plusR.X - 1, Y: ctrlR.Y + 9, W: 1, H: ctrlH - 18}, ColBorder)
+
+	winui.DrawText("−100", minusR, 12.5, 600, lerpColor(ColTextMuted, ColText, decHov), winui.AlignCenter, winui.VAlignCenter, false, false)
+	winui.DrawText("+100", plusR, 12.5, 600, lerpColor(ColTextMuted, ColText, incHov), winui.AlignCenter, winui.VAlignCenter, false, false)
+
+	// Center editable numeric text + "MB" suffix + blinking caret
+	dispNum := a.cacheInputText
+	if dispNum == "" && !a.cacheInputFocused {
+		dispNum = fmt.Sprintf("%d", limitMB)
+	}
+	numW := winui.MeasureTextWidth(dispNum, 14, 700)
+	unitStr := "MB"
+	unitW := winui.MeasureTextWidth(unitStr, 11.5, 500)
+	totalTW := numW + 5 + unitW
+	startTX := inputR.X + (inputR.W-totalTW)*0.5
+	winui.DrawText(dispNum, winui.Rect{X: startTX, Y: inputR.Y, W: numW + 4, H: ctrlH}, 14, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
+	winui.DrawText(unitStr, winui.Rect{X: startTX + numW + 5, Y: inputR.Y + 1, W: unitW + 4, H: ctrlH}, 11.5, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+	if a.cacheInputFocused && (time.Now().UnixMilli()/500)%2 == 0 {
+		winui.FillRect(winui.Rect{X: startTX + numW + 1, Y: inputR.Y + 11, W: 1.5, H: ctrlH - 22}, accent)
+	}
+
+	a.registerHit("set:cache:input", inputR, true, func(_, _ float32) {
+		a.cacheInputFocused = true
+		winui.SetAnimTimer(true)
+	})
 	a.registerHit("set:cache:dec", minusR, true, func(_, _ float32) {
+		a.commitCacheInput()
+		a.cacheInputFocused = false
 		next := a.settings
 		v := next.CacheLimitMB - 100
 		if v < settings.MinCacheLimitMB {
@@ -170,6 +194,8 @@ func (a *App) renderSettings() {
 		a.applySettings(next)
 	})
 	a.registerHit("set:cache:inc", plusR, true, func(_, _ float32) {
+		a.commitCacheInput()
+		a.cacheInputFocused = false
 		next := a.settings
 		v := next.CacheLimitMB + 100
 		if v > settings.MaxCacheLimitMB {
@@ -179,13 +205,12 @@ func (a *App) renderSettings() {
 		a.applySettings(next)
 	})
 
-	clearW := float32(148)
 	var clearR winui.Rect
 	if compactCache {
-		cy += stepH + 10
-		clearR = winui.Rect{X: cx, Y: cy, W: innerW, H: stepH}
+		cy += ctrlH + 10
+		clearR = winui.Rect{X: cx, Y: cy, W: innerW, H: ctrlH}
 	} else {
-		clearR = winui.Rect{X: cx + innerW - clearW, Y: cy, W: clearW, H: stepH}
+		clearR = winui.Rect{X: cx + innerW - clearW, Y: cy, W: clearW, H: ctrlH}
 	}
 	a.drawPillButton(clearR, "پاک کردن کش", winui.IconClose, 12.5, a.getHover("set:cache:clear"), false, ColCrimson)
 	a.registerHit("set:cache:clear", clearR, true, func(_, _ float32) {
@@ -193,7 +218,7 @@ func (a *App) renderSettings() {
 		a.refreshCacheStats()
 		a.showToast("حافظه کش پاک شد")
 	})
-	cy += stepH + 12
+	cy += ctrlH + 12
 
 	// Cache directory path note
 	dirLabel := "مسیر کش: " + stats.CacheDir
