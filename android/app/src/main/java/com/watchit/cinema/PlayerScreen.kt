@@ -1248,7 +1248,7 @@ fun PlayerScreen(
                                                     verticalArrangement = Arrangement.Center,
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                 ) {
-                                                    WatchItSpinner(color = preset.hover, size = 30.dp, strokeWidth = 3.dp)
+                                                    WatchItSpinner(modifier = Modifier.size(30.dp), color = preset.hover, strokeWidth = 3.dp)
                                                     Spacer(Modifier.height(12.dp))
                                                     Text(
                                                         text = "در حال جستجوی زیرنویس فارسی و انگلیسی...",
@@ -1369,7 +1369,7 @@ fun PlayerScreen(
                                                                 )
                                                             }
                                                             if (isBusy) {
-                                                                WatchItSpinner(color = preset.hover, size = 16.dp, strokeWidth = 2.dp)
+                                                                WatchItSpinner(modifier = Modifier.size(16.dp), color = preset.hover, strokeWidth = 2.dp)
                                                             }
                                                             Text(
                                                                 text = if (isBusy) "در حال دانلود..." else res.release,
