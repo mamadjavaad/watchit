@@ -17,6 +17,8 @@ import (
 	"watchit/internal/model"
 	"watchit/internal/scraper"
 	"watchit/internal/settings"
+	"watchit/internal/subtitle"
+	"watchit/internal/updater"
 )
 
 var (
@@ -658,4 +660,38 @@ func GetStreamBufferedFraction(token string) float64 {
 		return 0
 	}
 	return pr.BufferedFraction()
+}
+
+// GetAppVersion returns the compiled WatchIt Cinema version tag (e.g. "v0.0.3-alpha").
+func GetAppVersion() string {
+	return updater.CurrentVersion
+}
+
+// CheckUpdateJSON queries GitHub Releases (including prereleases) for Android updates.
+func CheckUpdateJSON() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	res, err := updater.Check(ctx, "android")
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(res)
+	return string(raw), err
+}
+
+// ParseSubtitleJSON decodes UTF-8 / UTF-16 / Windows-1256 (Persian ANSI) .srt/.vtt bytes
+// and returns sorted timed cues as a JSON array.
+func ParseSubtitleJSON(raw []byte) (string, error) {
+	if len(raw) == 0 {
+		return "", errors.New("فایل زیرنویس خالی است")
+	}
+	if len(raw) > 10<<20 {
+		return "", errors.New("حجم فایل زیرنویس بیش از ۱۰ مگابایت است")
+	}
+	cues := subtitle.ParseBytes(raw)
+	if len(cues) == 0 {
+		return "", errors.New("متن زیرنویس معتبری در فایل یافت نشد")
+	}
+	out, err := json.Marshal(cues)
+	return string(out), err
 }

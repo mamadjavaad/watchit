@@ -3,6 +3,8 @@ package com.watchit.cinema
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -54,6 +56,10 @@ class MainActivity : ComponentActivity() {
 
             var appSettings by remember { mutableStateOf(AppSettings()) }
             var cacheStats by remember { mutableStateOf(CacheStats()) }
+            var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+            var updateChecking by remember { mutableStateOf(false) }
+            var updateError by remember { mutableStateOf<String?>(null) }
+            var updateDismissed by remember { mutableStateOf(false) }
             var splashMinElapsed by remember { mutableStateOf(false) }
             val theme = resolveTheme(appSettings)
 
@@ -89,6 +95,43 @@ class MainActivity : ComponentActivity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("WatchIt", text))
                 showToast(toast)
+            }
+
+            fun openExternalUrl(url: String) {
+                if (url.isBlank()) return
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {
+                    showToast("خطا در باز کردن لینک")
+                }
+            }
+
+            fun checkUpdates(userTriggered: Boolean) {
+                if (updateChecking) return
+                updateChecking = true
+                updateError = null
+                scope.launch {
+                    try {
+                        val res = WatchItCore.checkUpdate()
+                        updateInfo = res
+                        updateError = null
+                        if (userTriggered) {
+                            if (res.updateAvailable) {
+                                updateDismissed = false
+                                showToast("نسخه جدید ${res.latestVersion} منتشر شده!")
+                            } else {
+                                showToast("برنامه به‌روز است ✓")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        updateError = e.message ?: "خطا در بررسی آپدیت"
+                        if (userTriggered) {
+                            showToast("خطا در بررسی آپدیت")
+                        }
+                    } finally {
+                        updateChecking = false
+                    }
+                }
             }
 
             fun loadHome(forceRefresh: Boolean) {
@@ -247,6 +290,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 delay(1250)
                 splashMinElapsed = true
+                delay(1500)
+                checkUpdates(false)
             }
 
             BackHandler(enabled = backStack.size > 1) {
@@ -367,6 +412,7 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 preset = theme.preset,
+                                                hasUpdate = updateInfo?.updateAvailable == true,
                                             )
                                         }
 
@@ -378,6 +424,10 @@ class MainActivity : ComponentActivity() {
                                                     error = homeError,
                                                     watchHistory = watchHistory,
                                                     theme = theme,
+                                                    updateInfo = updateInfo,
+                                                    updateDismissed = updateDismissed,
+                                                    onDownloadUpdate = { url -> openExternalUrl(url) },
+                                                    onDismissUpdate = { updateDismissed = true },
                                                     onRetry = { loadHome(true) },
                                                     onOpenDetail = { openDetail(it) },
                                                     onQuickPlay = { url, title -> startQuickPlay(url, title) },
@@ -423,6 +473,12 @@ class MainActivity : ComponentActivity() {
                                                     current = appSettings,
                                                     cacheStats = cacheStats,
                                                     theme = theme,
+                                                    appVersion = WatchItCore.appVersion(),
+                                                    updateInfo = updateInfo,
+                                                    updateChecking = updateChecking,
+                                                    updateError = updateError,
+                                                    onCheckUpdate = { checkUpdates(true) },
+                                                    onOpenUrl = ::openExternalUrl,
                                                     onUpdateTheme = { next ->
                                                         appSettings = next
                                                         scope.launch { WatchItCore.saveSettings(next) }

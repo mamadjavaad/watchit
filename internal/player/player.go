@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"watchit/internal/mediacache"
 	"watchit/internal/scraper"
 	"watchit/internal/settings"
+	"watchit/internal/subtitle"
 )
 
 // State represents the playback lifecycle.
@@ -41,10 +44,12 @@ type Snapshot struct {
 	Speed       float64
 	AudioTracks []Track
 	AudioIndex  int
-	SubTracks   []Track
-	SubIndex    int
-	SubOffset   float64
-	ActiveSub   string
+	SubTracks    []Track
+	SubIndex     int
+	SubOffset    float64
+	ExtSubName   string
+	ExtSubActive bool
+	ActiveSub    string
 	VideoWidth   int
 	VideoHeight  int
 	BufferedFrac float32
@@ -99,9 +104,12 @@ type Player struct {
 	frameSeq  uint64
 	lastSentQ uint64
 
-	// Soft-subtitle cue cache
-	subMu   sync.Mutex
-	subCues []SubtitleCue
+	// Soft-subtitle cue cache (embedded & external .srt/.vtt)
+	subMu        sync.Mutex
+	subCues      []SubtitleCue
+	extSubName   string
+	extSubActive bool
+	extSubCues   []SubtitleCue
 }
 
 // New creates a new Player. onFrame is called when a decoded BGRA frame is ready.
@@ -184,26 +192,33 @@ func (p *Player) Snapshot() Snapshot {
 	subIdx := p.subIndex
 	subOff := p.subOffset
 	proxy := p.activeProxy
+	p.subMu.Lock()
+	extName := p.extSubName
+	extActive := p.extSubActive
+	p.subMu.Unlock()
+
 	snap := Snapshot{
-		State:       p.state,
-		Title:       p.title,
-		URL:         p.mediaURL,
-		Position:    pos,
-		Duration:    dur,
-		Volume:      p.volume,
-		Muted:       p.muted,
-		Speed:       p.speed,
-		AudioTracks: tracks,
-		AudioIndex:  p.audioIndex,
-		SubTracks:   subTracks,
-		SubIndex:    subIdx,
-		SubOffset:   subOff,
-		VideoWidth:  p.frameW,
-		VideoHeight: p.frameH,
-		ErrorMsg:    p.errorMsg,
-		GlowR:       p.glowR,
-		GlowG:       p.glowG,
-		GlowB:       p.glowB,
+		State:        p.state,
+		Title:        p.title,
+		URL:          p.mediaURL,
+		Position:     pos,
+		Duration:     dur,
+		Volume:       p.volume,
+		Muted:        p.muted,
+		Speed:        p.speed,
+		AudioTracks:  tracks,
+		AudioIndex:   p.audioIndex,
+		SubTracks:    subTracks,
+		SubIndex:     subIdx,
+		SubOffset:    subOff,
+		ExtSubName:   extName,
+		ExtSubActive: extActive,
+		VideoWidth:   p.frameW,
+		VideoHeight:  p.frameH,
+		ErrorMsg:     p.errorMsg,
+		GlowR:        p.glowR,
+		GlowG:        p.glowG,
+		GlowB:        p.glowB,
 	}
 	p.mu.Unlock()
 
@@ -217,7 +232,11 @@ func (p *Player) Snapshot() Snapshot {
 		snap.BufferedFrac = bf
 	}
 
-	if subIdx >= 0 && subIdx < len(subTracks) && !IsBitmapSubCodec(subTracks[subIdx].Codec) {
+	if extActive {
+		p.subMu.Lock()
+		snap.ActiveSub = subtitle.ActiveAt(p.extSubCues, pos-subOff)
+		p.subMu.Unlock()
+	} else if subIdx >= 0 && subIdx < len(subTracks) && !IsBitmapSubCodec(subTracks[subIdx].Codec) {
 		snap.ActiveSub = p.activeSubtitleAt(pos - subOff)
 	}
 	return snap
@@ -226,25 +245,7 @@ func (p *Player) Snapshot() Snapshot {
 func (p *Player) activeSubtitleAt(pos float64) string {
 	p.subMu.Lock()
 	defer p.subMu.Unlock()
-	if len(p.subCues) == 0 {
-		return ""
-	}
-	var lines []string
-	for _, c := range p.subCues {
-		if pos >= c.Start && pos <= c.End {
-			dup := false
-			for _, ex := range lines {
-				if ex == c.Text {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				lines = append(lines, c.Text)
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
+	return subtitle.ActiveAt(p.subCues, pos)
 }
 
 // CopyLatestFrame copies the latest frame if its sequence exceeds lastSeq.
@@ -304,6 +305,9 @@ func (p *Player) OpenAt(mediaURL, title string, startSec float64) {
 	p.state = StateLoading
 	p.subMu.Lock()
 	p.subCues = p.subCues[:0]
+	p.extSubName = ""
+	p.extSubActive = false
+	p.extSubCues = nil
 	p.subMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancelStream = cancel
@@ -425,6 +429,9 @@ func (p *Player) Stop() {
 
 	p.subMu.Lock()
 	p.subCues = p.subCues[:0]
+	p.extSubName = ""
+	p.extSubActive = false
+	p.extSubCues = nil
 	p.subMu.Unlock()
 }
 
@@ -479,6 +486,10 @@ func (p *Player) SetAudioTrack(relIdx int) {
 
 // SetSubtitleTrack switches active subtitle stream (-1 disables subtitles).
 func (p *Player) SetSubtitleTrack(relIdx int) {
+	p.subMu.Lock()
+	p.extSubActive = false
+	p.subMu.Unlock()
+
 	p.mu.Lock()
 	if p.info == nil || p.mediaURL == "" {
 		p.mu.Unlock()
@@ -510,8 +521,99 @@ func (p *Player) SetSubtitleTrack(relIdx int) {
 	p.restartAt(pos, nil, nil, &relIdx)
 }
 
-// ToggleSubtitles toggles subtitles between Off and the previously active/default track.
+// LoadExternalSubtitle reads, decodes (UTF-8 / UTF-16 / Windows-1256 Persian), parses,
+// and immediately activates a local .srt or .vtt subtitle file with zero FFmpeg restart.
+func (p *Player) LoadExternalSubtitle(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Size() > 10<<20 {
+		return "", fmt.Errorf("حجم فایل زیرنویس بیش از ۱۰ مگابایت است")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	cues := subtitle.ParseBytes(raw)
+	if len(cues) == 0 {
+		return "", fmt.Errorf("متن زیرنویس معتبری در فایل یافت نشد")
+	}
+
+	name := filepath.Base(path)
+	p.subMu.Lock()
+	p.extSubName = name
+	p.extSubActive = true
+	p.extSubCues = cues
+	p.subMu.Unlock()
+
+	p.mu.Lock()
+	p.subOffset = 0
+	wasBitmap := p.info != nil && p.subIndex >= 0 && p.subIndex < len(p.info.SubTracks) && IsBitmapSubCodec(p.info.SubTracks[p.subIndex].Codec)
+	pos := p.position
+	if !wasBitmap {
+		p.subIndex = -1
+	}
+	p.mu.Unlock()
+
+	if wasBitmap {
+		off := -1
+		p.restartAt(pos, nil, nil, &off)
+	} else {
+		p.notifyState()
+	}
+	return name, nil
+}
+
+// SelectExternalSubtitle re-activates the previously loaded external subtitle file.
+func (p *Player) SelectExternalSubtitle() {
+	p.subMu.Lock()
+	hasExt := len(p.extSubCues) > 0
+	if hasExt {
+		p.extSubActive = true
+	}
+	p.subMu.Unlock()
+	if !hasExt {
+		return
+	}
+
+	p.mu.Lock()
+	wasBitmap := p.info != nil && p.subIndex >= 0 && p.subIndex < len(p.info.SubTracks) && IsBitmapSubCodec(p.info.SubTracks[p.subIndex].Codec)
+	pos := p.position
+	if !wasBitmap {
+		p.subIndex = -1
+	}
+	p.mu.Unlock()
+
+	if wasBitmap {
+		off := -1
+		p.restartAt(pos, nil, nil, &off)
+	} else {
+		p.notifyState()
+	}
+}
+
+// ToggleSubtitles toggles subtitles between Off and the previously active/default (or external) track.
 func (p *Player) ToggleSubtitles() bool {
+	p.subMu.Lock()
+	hasExt := len(p.extSubCues) > 0
+	extActive := p.extSubActive
+	p.subMu.Unlock()
+
+	if extActive {
+		p.SetSubtitleTrack(-1)
+		return false
+	}
+	if hasExt {
+		p.mu.Lock()
+		embActive := p.subIndex >= 0
+		p.mu.Unlock()
+		if !embActive {
+			p.SelectExternalSubtitle()
+			return true
+		}
+	}
+
 	p.mu.Lock()
 	if p.info == nil || len(p.info.SubTracks) == 0 {
 		p.mu.Unlock()

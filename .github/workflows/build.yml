@@ -37,8 +37,8 @@ jobs:
 
       - name: Vet & test shared Go + mobilecore packages
         run: |
-          go vet ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/cache/... ./mobilecore/...
-          go test -count=1 ./mobilecore/... ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+          go vet ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/cache/... ./internal/mediacache/... ./internal/updater/... ./internal/subtitle/... ./mobilecore/...
+          go test -count=1 ./mobilecore/... ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/mediacache/... ./internal/updater/... ./internal/subtitle/...
 
       - name: Build watchitcore.aar with gomobile
         run: |
@@ -50,7 +50,12 @@ jobs:
           go get golang.org/x/mobile/bind
           gomobile init
           mkdir -p android/app/libs
-          gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -o android/app/libs/watchitcore.aar ./mobilecore
+          VER="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}"
+          if [ -n "$VER" ]; then
+            gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -ldflags="-X watchit/internal/updater.CurrentVersion=$VER" -o android/app/libs/watchitcore.aar ./mobilecore
+          else
+            gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -o android/app/libs/watchitcore.aar ./mobilecore
+          fi
 
       - name: Prepare Android fonts & app icon resources
         run: |
@@ -121,7 +126,7 @@ jobs:
       - name: Vet & test shared Go packages
         run: |
           go vet ./...
-          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/mediacache/... ./internal/updater/... ./internal/subtitle/...
 
       - name: Create .app bundle structure & Info.plist
         run: |
@@ -188,7 +193,10 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: |
-          go build -ldflags="-s -w" -o dist/WatchIt.app/Contents/MacOS/watchit ./cmd/watchit
+          VER="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}"
+          LDFLAGS="-s -w"
+          if [ -n "$VER" ]; then LDFLAGS="$LDFLAGS -X watchit/internal/updater.CurrentVersion=$VER"; fi
+          go build -ldflags="$LDFLAGS" -o dist/WatchIt.app/Contents/MacOS/watchit ./cmd/watchit
           chmod +x dist/WatchIt.app/Contents/MacOS/watchit
           file dist/WatchIt.app/Contents/MacOS/watchit
 
@@ -233,7 +241,7 @@ jobs:
       - name: Vet & test shared Go packages
         run: |
           go vet ./...
-          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/...
+          go test -count=1 ./internal/history/... ./internal/model/... ./internal/scraper/... ./internal/settings/... ./internal/mediacache/... ./internal/updater/... ./internal/subtitle/...
 
       - name: Build WatchIt (windows/amd64)
         env:
@@ -242,7 +250,10 @@ jobs:
           GOARCH: amd64
         run: |
           New-Item -ItemType Directory -Force -Path dist/WatchIt | Out-Null
-          go build -ldflags="-H=windowsgui -s -w" -o dist/WatchIt/watchit.exe ./cmd/watchit
+          $ver = "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}"
+          $ldflags = "-H=windowsgui -s -w"
+          if ($ver) { $ldflags = "$ldflags -X watchit/internal/updater.CurrentVersion=$ver" }
+          go build -ldflags="$ldflags" -o dist/WatchIt/watchit.exe ./cmd/watchit
           $dlls = objdump -p dist/WatchIt/watchit.exe | Select-String "DLL Name:"
           $dlls
           $bad = $dlls | Where-Object { $_ -match "libstdc\+\+|libgcc|libwinpthread" }

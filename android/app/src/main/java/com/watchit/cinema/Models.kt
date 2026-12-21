@@ -191,6 +191,25 @@ data class StreamProxyHandle(
     val localUrl: String,
 )
 
+data class UpdateInfo(
+    val currentVersion: String,
+    val latestVersion: String,
+    val title: String,
+    val notes: String,
+    val releaseUrl: String,
+    val downloadUrl: String,
+    val assetName: String,
+    val assetSize: Long,
+    val prerelease: Boolean,
+    val updateAvailable: Boolean,
+)
+
+data class ExternalSubCue(
+    val start: Double,
+    val end: Double,
+    val text: String,
+)
+
 private fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()
     return List(length()) { optString(it) }.filter { it.isNotBlank() }
@@ -556,5 +575,35 @@ object WatchItCore {
     fun getStreamBufferedFraction(token: String): Float {
         if (token.isBlank()) return 0f
         return Mobilecore.getStreamBufferedFraction(token).toFloat().coerceIn(0f, 1f)
+    }
+
+    fun appVersion(): String = Mobilecore.getAppVersion()
+
+    suspend fun checkUpdate(): UpdateInfo = withContext(Dispatchers.IO) {
+        val obj = JSONObject(Mobilecore.checkUpdateJSON())
+        UpdateInfo(
+            currentVersion = obj.optString("current_version"),
+            latestVersion = obj.optString("latest_version"),
+            title = obj.optString("title"),
+            notes = obj.optString("notes"),
+            releaseUrl = obj.optString("release_url"),
+            downloadUrl = obj.optString("download_url"),
+            assetName = obj.optString("asset_name"),
+            assetSize = obj.optLong("asset_size", 0L),
+            prerelease = obj.optBoolean("prerelease", false),
+            updateAvailable = obj.optBoolean("update_available", false),
+        )
+    }
+
+    suspend fun parseSubtitle(raw: ByteArray): List<ExternalSubCue> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(Mobilecore.parseSubtitleJSON(raw))
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ExternalSubCue(
+                start = o.optDouble("start", 0.0),
+                end = o.optDouble("end", 0.0),
+                text = o.optString("text"),
+            )
+        }
     }
 }

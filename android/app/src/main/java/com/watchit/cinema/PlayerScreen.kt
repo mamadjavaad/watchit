@@ -4,9 +4,12 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.os.Build
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -192,6 +195,12 @@ fun PlayerScreen(
     var delayedCueText by remember { mutableStateOf("") }
     var delayJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
+    var extSubCues by remember { mutableStateOf<List<ExternalSubCue>>(emptyList()) }
+    var extSubName by remember { mutableStateOf("") }
+    var extSubActive by remember { mutableStateOf(false) }
+    var extSubOffsetMs by remember { mutableLongStateOf(0L) }
+    var activeExtSubText by remember { mutableStateOf("") }
+
     var subTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var autoPickedPersianSub by remember { mutableStateOf(false) }
@@ -240,6 +249,47 @@ fun PlayerScreen(
     val trackSelector = remember {
         DefaultTrackSelector(context).apply {
             setParameters(buildUponParameters().setPreferredTextLanguage("fa"))
+        }
+    }
+
+    val subPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val rawBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+                if (rawBytes == null || rawBytes.isEmpty()) {
+                    onToast("فایل زیرنویس خالی است")
+                    return@launch
+                }
+                var displayName = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val n = c.getString(idx)
+                            if (!n.isNullOrBlank()) displayName = n
+                        }
+                    }
+                }
+                if (displayName.isBlank()) displayName = "external.srt"
+                val cues = WatchItCore.parseSubtitle(rawBytes)
+                extSubCues = cues
+                extSubName = displayName
+                extSubActive = true
+                extSubOffsetMs = 0L
+                trackSelector.setParameters(
+                    trackSelector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                )
+                onToast("زیرنویس بارگذاری شد: $displayName")
+            } catch (e: Exception) {
+                onToast(e.message ?: "خطا در خواندن فایل زیرنویس")
+            }
         }
     }
 
@@ -388,6 +438,11 @@ fun PlayerScreen(
         playbackError = null
         isBuffering = true
         bufferedFrac = 0f
+        extSubCues = emptyList()
+        extSubName = ""
+        extSubActive = false
+        extSubOffsetMs = 0L
+        activeExtSubText = ""
         autoPickedPersianSub = false
         val startMs = when {
             pendingResumeMs >= 0L -> pendingResumeMs.also { pendingResumeMs = -1L }
@@ -437,6 +492,26 @@ fun PlayerScreen(
                 }
             } catch (_: Exception) {
             }
+        }
+    }
+
+    // Periodic external .srt/.vtt cue lookup (supports negative & positive offsets)
+    LaunchedEffect(extSubActive, extSubCues, extSubOffsetMs, exoPlayer) {
+        if (!extSubActive || extSubCues.isEmpty()) {
+            activeExtSubText = ""
+            return@LaunchedEffect
+        }
+        while (true) {
+            val posSec = (exoPlayer.currentPosition - extSubOffsetMs) / 1000.0
+            val lines = ArrayList<String>(2)
+            for (c in extSubCues) {
+                if (c.start > posSec) break
+                if (posSec <= c.end && !lines.contains(c.text)) {
+                    lines.add(c.text)
+                }
+            }
+            activeExtSubText = lines.joinToString("\n")
+            delay(120)
         }
     }
 
@@ -552,7 +627,12 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                if (subDelayMs > 0L && delayedCueText.isNotBlank()) {
+                val overlaySubText = if (extSubActive && activeExtSubText.isNotBlank()) {
+                    activeExtSubText
+                } else if (!extSubActive && subDelayMs > 0L && delayedCueText.isNotBlank()) {
+                    delayedCueText
+                } else ""
+                if (overlaySubText.isNotBlank()) {
                     val swatch = SubtitleSwatches.firstOrNull { it.id == subColor } ?: SubtitleSwatches.first()
                     Box(
                         modifier = Modifier
@@ -564,7 +644,7 @@ fun PlayerScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = delayedCueText,
+                            text = overlaySubText,
                             color = swatch.color,
                             fontFamily = VazirmatnFontFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -1067,12 +1147,13 @@ fun PlayerScreen(
                                                 )
                                             }
                                             item {
-                                                val offSelected = subTracks.none { it.selected }
+                                                val offSelected = !extSubActive && subTracks.none { it.selected }
                                                 TrackRow(
                                                     label = "خاموش",
                                                     selected = offSelected,
                                                     accent = preset.hover,
                                                     onClick = {
+                                                        extSubActive = false
                                                         trackSelector.setParameters(
                                                             trackSelector.buildUponParameters()
                                                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1082,12 +1163,31 @@ fun PlayerScreen(
                                                     },
                                                 )
                                             }
+                                            if (extSubName.isNotBlank()) {
+                                                item {
+                                                    TrackRow(
+                                                        label = "فایل: $extSubName",
+                                                        selected = extSubActive,
+                                                        accent = preset.hover,
+                                                        onClick = {
+                                                            extSubActive = true
+                                                            trackSelector.setParameters(
+                                                                trackSelector.buildUponParameters()
+                                                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                                            )
+                                                            showTrackDialog = false
+                                                        },
+                                                    )
+                                                }
+                                            }
                                             itemsIndexed(subTracks) { _, t ->
                                                 TrackRow(
                                                     label = t.label,
-                                                    selected = t.selected,
+                                                    selected = !extSubActive && t.selected,
                                                     accent = preset.hover,
                                                     onClick = {
+                                                        extSubActive = false
                                                         trackSelector.setParameters(
                                                             trackSelector.buildUponParameters()
                                                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1096,6 +1196,29 @@ fun PlayerScreen(
                                                         showTrackDialog = false
                                                     },
                                                 )
+                                            }
+                                            item {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(34.dp)
+                                                        .clip(RoundedCornerShape(17.dp))
+                                                        .background(Color(0x18FFFFFF))
+                                                        .border(1.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(17.dp))
+                                                        .clickable {
+                                                            showTrackDialog = false
+                                                            subPickerLauncher.launch(arrayOf("*/*"))
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = "افزودن فایل زیرنویس (.srt)",
+                                                        color = ColText,
+                                                        fontFamily = VazirmatnFontFamily,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
                                             }
 
                                             item {
@@ -1228,9 +1351,9 @@ fun PlayerScreen(
 
                                                 Spacer(Modifier.height(12.dp))
 
-                                                // Timing delay (0..10s)
+                                                // Timing offset (-30..+30s for external .srt/.vtt, 0..+10s for embedded)
                                                 Text(
-                                                    text = "تاخیر زمان‌بندی زیرنویس",
+                                                    text = "زمان‌بندی زیرنویس",
                                                     color = ColTextMuted,
                                                     fontFamily = VazirmatnFontFamily,
                                                     fontWeight = FontWeight.Bold,
@@ -1239,6 +1362,7 @@ fun PlayerScreen(
                                                     modifier = Modifier.fillMaxWidth(),
                                                 )
                                                 Spacer(Modifier.height(6.dp))
+                                                val activeDelayMs = if (extSubActive) extSubOffsetMs else subDelayMs
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Box(
                                                         modifier = Modifier
@@ -1247,8 +1371,12 @@ fun PlayerScreen(
                                                             .clip(RoundedCornerShape(16.dp))
                                                             .background(Color(0x1EFFFFFF))
                                                             .clickable {
-                                                                subDelayMs = (subDelayMs - 500L).coerceIn(0L, 10_000L)
-                                                                if (subDelayMs == 0L) delayedCueText = ""
+                                                                if (extSubActive) {
+                                                                    extSubOffsetMs = (extSubOffsetMs - 500L).coerceIn(-30_000L, 30_000L)
+                                                                } else {
+                                                                    subDelayMs = (subDelayMs - 500L).coerceIn(0L, 10_000L)
+                                                                    if (subDelayMs == 0L) delayedCueText = ""
+                                                                }
                                                             },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
@@ -1261,12 +1389,16 @@ fun PlayerScreen(
                                                             .clip(RoundedCornerShape(16.dp))
                                                             .background(Color(0x14FFFFFF))
                                                             .clickable {
-                                                                subDelayMs = 0L
-                                                                delayedCueText = ""
+                                                                if (extSubActive) {
+                                                                    extSubOffsetMs = 0L
+                                                                } else {
+                                                                    subDelayMs = 0L
+                                                                    delayedCueText = ""
+                                                                }
                                                             },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Text(String.format("+%.1fs", subDelayMs / 1000.0), color = ColText, fontSize = 12.5.sp)
+                                                        Text(String.format("%+.1fs", activeDelayMs / 1000.0), color = ColText, fontSize = 12.5.sp)
                                                     }
                                                     Box(
                                                         modifier = Modifier
@@ -1275,7 +1407,11 @@ fun PlayerScreen(
                                                             .clip(RoundedCornerShape(16.dp))
                                                             .background(Color(0x1EFFFFFF))
                                                             .clickable {
-                                                                subDelayMs = (subDelayMs + 500L).coerceIn(0L, 10_000L)
+                                                                if (extSubActive) {
+                                                                    extSubOffsetMs = (extSubOffsetMs + 500L).coerceIn(-30_000L, 30_000L)
+                                                                } else {
+                                                                    subDelayMs = (subDelayMs + 500L).coerceIn(0L, 10_000L)
+                                                                }
                                                             },
                                                         contentAlignment = Alignment.Center,
                                                     ) {

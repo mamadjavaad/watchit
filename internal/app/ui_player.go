@@ -457,9 +457,16 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	if len(subList) > 6 {
 		subList = subList[:6]
 	}
-	subRows := 1 + len(subList) // "Off" + each subtitle track
-	if len(snap.SubTracks) == 0 {
-		subRows = 1
+	subRows := 0
+	if len(subList) > 0 || snap.ExtSubName != "" {
+		subRows = 1 // "Off" row
+	}
+	if snap.ExtSubName != "" {
+		subRows++ // External subtitle row
+	}
+	subRows += len(subList)
+	if subRows == 0 {
+		subRows = 1 // "No embedded subtitle" note
 	}
 
 	audList := snap.AudioTracks
@@ -476,7 +483,8 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	if a.trackMenuTab == 1 {
 		popH = tabBarH + 286
 	} else {
-		popH = tabBarH + float32(36) + float32(subRows)*32 + float32(44) + float32(audioRows)*32 + float32(68)
+		// +38 for "افزودن فایل زیرنویس (.srt)" button under subtitle tracks
+		popH = tabBarH + float32(40) + float32(subRows)*30 + float32(38) + float32(44) + float32(audioRows)*30 + float32(66)
 	}
 	popX := rightEdgeX - popW
 	if popX+popW > float32(a.width)-16 {
@@ -643,15 +651,15 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	winui.DrawText(subHdr, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 18}, 11, 700, ColTextMuted, alignRightEdge(subHdr), winui.VAlignCenter, false, true)
 	y += 22
 
-	if len(snap.SubTracks) == 0 {
+	if len(snap.SubTracks) == 0 && snap.ExtSubName == "" {
 		noSub := "زیرنویس داخلی ندارد"
-		winui.DrawText(noSub, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 28}, 13, 500, ColTextDim, alignRightEdge(noSub), winui.VAlignCenter, false, true)
-		y += 32
+		winui.DrawText(noSub, winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 26}, 12.5, 500, ColTextDim, alignRightEdge(noSub), winui.VAlignCenter, false, true)
+		y += 30
 	} else {
 		// Off row
-		offR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 28}
+		offR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 26}
 		offHov := a.getHover("pl:pop:sub:off")
-		offActive := snap.SubIndex < 0
+		offActive := snap.SubIndex < 0 && !snap.ExtSubActive
 		if offActive || offHov > 0.05 {
 			bg := winui.RGBA(255, 255, 255, 0.08*offHov)
 			if offActive {
@@ -660,21 +668,44 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 			winui.FillRoundedRect(offR, 8, bg)
 		}
 		if offActive {
-			winui.DrawIcon(winui.IconCheck, offR.X+16, offR.Y+14, 12, 2.0, accent)
+			winui.DrawIcon(winui.IconCheck, offR.X+16, offR.Y+13, 12, 2.0, accent)
 		}
-		winui.DrawText("خاموش", winui.Rect{X: offR.X + 32, Y: offR.Y, W: offR.W - 40, H: 28}, 13, 500, ColText, alignRightEdge("خاموش"), winui.VAlignCenter, false, true)
+		winui.DrawText("خاموش", winui.Rect{X: offR.X + 32, Y: offR.Y, W: offR.W - 40, H: 26}, 12.5, 500, ColText, alignRightEdge("خاموش"), winui.VAlignCenter, false, true)
 		a.registerHit("pl:pop:sub:off", offR, true, func(_, _ float32) {
 			a.player.SetSubtitleTrack(-1)
 			a.trackMenuOpen = false
 		})
-		y += 32
+		y += 30
+
+		// External loaded subtitle row (if any)
+		if snap.ExtSubName != "" {
+			extR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 26}
+			extHov := a.getHover("pl:pop:sub:ext")
+			if snap.ExtSubActive || extHov > 0.05 {
+				bg := winui.RGBA(255, 255, 255, 0.08*extHov)
+				if snap.ExtSubActive {
+					bg = accent.WithAlpha(0.18)
+				}
+				winui.FillRoundedRect(extR, 8, bg)
+			}
+			if snap.ExtSubActive {
+				winui.DrawIcon(winui.IconCheck, extR.X+16, extR.Y+13, 12, 2.0, accent)
+			}
+			extLbl := "فایل: " + snap.ExtSubName
+			winui.DrawText(extLbl, winui.Rect{X: extR.X + 32, Y: extR.Y, W: extR.W - 40, H: 26}, 12, 500, ColText, alignRightEdge(extLbl), winui.VAlignCenter, false, true)
+			a.registerHit("pl:pop:sub:ext", extR, true, func(_, _ float32) {
+				a.player.SelectExternalSubtitle()
+				a.trackMenuOpen = false
+			})
+			y += 30
+		}
 
 		for i, trk := range subList {
 			lbl := formatTrackLabel(trk, "Subtitle", i)
-			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 28}
+			rowR := winui.Rect{X: popX + 10, Y: y, W: popW - 20, H: 26}
 			rowID := fmt.Sprintf("pl:pop:sub:%d", i)
 			hov := a.getHover(rowID)
-			active := i == snap.SubIndex
+			active := !snap.ExtSubActive && i == snap.SubIndex
 			if active || hov > 0.05 {
 				bg := winui.RGBA(255, 255, 255, 0.08*hov)
 				if active {
@@ -683,17 +714,26 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 				winui.FillRoundedRect(rowR, 8, bg)
 			}
 			if active {
-				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+14, 12, 2.0, accent)
+				winui.DrawIcon(winui.IconCheck, rowR.X+16, rowR.Y+13, 12, 2.0, accent)
 			}
-			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 28}, 13, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
+			winui.DrawText(lbl, winui.Rect{X: rowR.X + 32, Y: rowR.Y, W: rowR.W - 40, H: 26}, 12.5, 500, ColText, winui.AlignLeading, winui.VAlignCenter, false, true)
 			idx := i
 			a.registerHit(rowID, rowR, true, func(_, _ float32) {
 				a.player.SetSubtitleTrack(idx)
 				a.trackMenuOpen = false
 			})
-			y += 32
+			y += 30
 		}
 	}
+
+	// External .srt / .vtt file picker button
+	loadSubR := winui.Rect{X: popX + 14, Y: y + 2, W: popW - 28, H: 30}
+	a.drawPillButton(loadSubR, "افزودن فایل زیرنویس (.srt)", -1, 11.5, a.getHover("pl:pop:sub:load"), false, accent)
+	a.registerHit("pl:pop:sub:load", loadSubR, true, func(_, _ float32) {
+		a.trackMenuOpen = false
+		a.pickAndLoadExternalSubtitle()
+	})
+	y += 38
 
 	y += 6
 	winui.FillRect(winui.Rect{X: popX + 16, Y: y, W: popW - 32, H: 1}, ColBorder)

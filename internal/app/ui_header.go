@@ -74,6 +74,18 @@ func (a *App) renderHeader() {
 	winui.FillRoundedRect(gearRect, gearSz*0.5, bg)
 	winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
 	winui.DrawIcon(winui.IconGear, gearCX, gearCY, gearSz*0.47, 1.65, lerpColor(ColTextMuted, ColText, thHover))
+
+	a.dataMu.Lock()
+	hasUpd := a.updateResult != nil && a.updateResult.UpdateAvailable
+	a.dataMu.Unlock()
+	if hasUpd {
+		dotX := gearRect.X + gearSz - 5
+		dotY := gearRect.Y + 5
+		a.drawScaledGlow(dotX, dotY, 10, 10, accent, 0.55)
+		winui.FillCircle(dotX, dotY, 5.2, ColBgHeader)
+		winui.FillCircle(dotX, dotY, 3.8, accent)
+	}
+
 	a.registerHit("hdr:settings", gearRect, true, func(_, _ float32) {
 		a.openSettings()
 	})

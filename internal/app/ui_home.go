@@ -68,6 +68,51 @@ func (a *App) renderHome() {
 
 	y := headerHeight + 10 - a.scrollY
 
+	// Dismissible update banner above Hero when a newer GitHub Release exists
+	a.dataMu.Lock()
+	upd := a.updateResult
+	updDismissed := a.updateDismissed
+	a.dataMu.Unlock()
+	if upd != nil && upd.UpdateAvailable && !updDismissed {
+		banH := float32(46)
+		banR := winui.Rect{X: padX, Y: y, W: contentW, H: banH}
+		a.drawGlassPanel(banR, 14, 0.22, accent)
+
+		closeSz := float32(28)
+		closeR := winui.Rect{X: banR.X + 10, Y: banR.Y + (banH-closeSz)*0.5, W: closeSz, H: closeSz}
+		a.drawIconCircle(closeR, winui.IconClose, 11, a.getHover("upd:dismiss"), ColTextMuted, winui.RGBA(255, 255, 255, 0.06))
+		a.registerHit("upd:dismiss", closeR, true, func(_, _ float32) {
+			a.dataMu.Lock()
+			a.updateDismissed = true
+			a.dataMu.Unlock()
+		})
+
+		dlW := float32(124)
+		if w < 560 {
+			dlW = 104
+		}
+		dlR := winui.Rect{X: closeR.X + closeSz + 10, Y: banR.Y + 8, W: dlW, H: 30}
+		a.drawPillButton(dlR, "دانلود آپدیت", -1, 12, a.getHover("upd:dl"), true, accent)
+		targetDL := upd.DownloadURL
+		if targetDL == "" {
+			targetDL = upd.ReleaseURL
+		}
+		a.registerHit("upd:dl", dlR, true, func(_, _ float32) {
+			_ = openBrowserURL(targetDL)
+		})
+
+		msg := fmt.Sprintf("نسخه جدید %s منتشر شد", upd.LatestVersion)
+		if w < 540 {
+			msg = "آپدیت جدید: " + upd.LatestVersion
+		}
+		txtX := dlR.X + dlR.W + 14
+		txtW := banR.X + banR.W - 18 - txtX
+		if txtW > 40 {
+			winui.DrawText(msg, winui.Rect{X: txtX, Y: banR.Y, W: txtW, H: banH}, 13, 600, ColText, alignRightEdge(msg), winui.VAlignCenter, false, true)
+		}
+		y += banH + 12
+	}
+
 	// 1. Ref #1 Inset Rounded Cinema Hero Card with Soft Ambient Backlight Glow
 	if len(hp.Hero) > 0 {
 		if a.heroIdx >= len(hp.Hero) {

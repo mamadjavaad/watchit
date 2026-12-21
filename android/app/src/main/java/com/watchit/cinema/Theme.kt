@@ -324,6 +324,7 @@ fun WatchItHeaderBar(
     onLogoClick: () -> Unit,
     onSettingsClick: () -> Unit,
     preset: AccentPreset,
+    hasUpdate: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     Row(
@@ -334,21 +335,35 @@ fun WatchItHeaderBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Gear Settings Button (left side in RTL visually = end/leading depending on layout; keep clean balanced row)
-        IconButton(
-            onClick = onSettingsClick,
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF1A1B22))
-                .border(1.dp, ColBorderHi, CircleShape),
-        ) {
-            Icon(
-                Icons.Rounded.Settings,
-                contentDescription = "تنظیمات",
-                tint = ColTextMuted,
-                modifier = Modifier.size(20.dp),
-            )
+        // Gear Settings Button (with optional glowing dot when an update is available)
+        Box(modifier = Modifier.size(38.dp)) {
+            IconButton(
+                onClick = onSettingsClick,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(Color(0xFF1A1B22))
+                    .border(1.dp, ColBorderHi, CircleShape),
+            ) {
+                Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = "تنظیمات",
+                    tint = ColTextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (hasUpdate) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(ColBgHeader)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(preset.hover),
+                )
+            }
         }
 
         Spacer(Modifier.width(10.dp))

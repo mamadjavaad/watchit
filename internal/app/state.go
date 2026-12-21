@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"watchit/internal/player"
 	"watchit/internal/scraper"
 	"watchit/internal/settings"
+	"watchit/internal/updater"
 	"watchit/internal/winui"
 )
 
@@ -169,6 +171,13 @@ type App struct {
 	// Toast
 	toastMsg   string
 	toastUntil time.Time
+
+	// GitHub Releases updater & external subtitle picker state
+	updateResult    *updater.CheckResult
+	updateChecking  bool
+	updateErr       string
+	updateDismissed bool
+	pickingSub      bool
 }
 
 // NewApp constructs the WatchIt application controller.
@@ -212,7 +221,89 @@ func NewApp() *App {
 	a.cacheStats = a.player.CacheStats()
 
 	a.loadHome(false)
+	time.AfterFunc(2500*time.Millisecond, func() {
+		a.checkUpdates(false)
+	})
 	return a
+}
+
+func (a *App) checkUpdates(userTriggered bool) {
+	a.dataMu.Lock()
+	if a.updateChecking {
+		a.dataMu.Unlock()
+		return
+	}
+	a.updateChecking = true
+	a.updateErr = ""
+	a.dataMu.Unlock()
+	winui.PostWake()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		res, err := updater.Check(ctx, runtime.GOOS)
+		a.dataMu.Lock()
+		a.updateChecking = false
+		if err != nil {
+			a.updateErr = err.Error()
+		} else {
+			a.updateResult = res
+			a.updateErr = ""
+			if userTriggered && res.UpdateAvailable {
+				a.updateDismissed = false
+			}
+		}
+		a.dataMu.Unlock()
+		if userTriggered {
+			if err != nil {
+				a.showToast("خطا در بررسی آپدیت")
+			} else if res.UpdateAvailable {
+				a.showToast("نسخه جدید " + res.LatestVersion + " منتشر شده!")
+			} else {
+				a.showToast("برنامه به‌روز است ✓")
+			}
+		}
+		winui.PostWake()
+	}()
+}
+
+func (a *App) pickAndLoadExternalSubtitle() {
+	a.dataMu.Lock()
+	if a.pickingSub {
+		a.dataMu.Unlock()
+		return
+	}
+	a.pickingSub = true
+	a.dataMu.Unlock()
+
+	if winui.IsFullscreen() {
+		winui.ToggleFullscreen()
+	}
+	winui.SetCursorHidden(false)
+
+	go func() {
+		path, err := pickSubtitleFile()
+		a.dataMu.Lock()
+		a.pickingSub = false
+		a.dataMu.Unlock()
+
+		if err != nil {
+			a.showToast("خطا در باز کردن انتخابگر فایل")
+			winui.PostWake()
+			return
+		}
+		if path == "" {
+			winui.PostWake()
+			return
+		}
+		name, loadErr := a.player.LoadExternalSubtitle(path)
+		if loadErr != nil {
+			a.showToast(loadErr.Error())
+		} else {
+			a.showToast("زیرنویس بارگذاری شد: " + name)
+		}
+		winui.PostWake()
+	}()
 }
 
 // Run launches the Win32/Direct2D window and blocks until closed.
@@ -1561,7 +1652,8 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		case 'M', 'm':
 			a.player.ToggleMute()
 		case 'C', 'c', 'S', 's':
-			if len(a.player.Snapshot().SubTracks) > 0 {
+			sp := a.player.Snapshot()
+			if len(sp.SubTracks) > 0 || sp.ExtSubName != "" {
 				if a.player.ToggleSubtitles() {
 					a.showToast("زیرنویس: روشن")
 				} else {

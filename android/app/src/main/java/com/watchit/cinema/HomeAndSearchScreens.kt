@@ -60,6 +60,10 @@ fun HomeScreen(
     error: String?,
     watchHistory: List<HistoryEntry>,
     theme: ThemeState,
+    updateInfo: UpdateInfo? = null,
+    updateDismissed: Boolean = false,
+    onDownloadUpdate: (String) -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     onRetry: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onQuickPlay: (String, String) -> Unit,
@@ -137,6 +141,61 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        if (updateInfo != null && updateInfo.updateAvailable && !updateDismissed) {
+            item(key = "update_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ColSurface)
+                        .border(1.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "نسخه جدید ${updateInfo.latestVersion} منتشر شد",
+                        color = ColText,
+                        fontFamily = VazirmatnFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(presetBrush(preset))
+                            .clickable {
+                                onDownloadUpdate(updateInfo.downloadUrl.ifBlank { updateInfo.releaseUrl })
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "دانلود",
+                            color = preset.onAccent,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "بستن",
+                        tint = ColTextMuted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(onClick = onDismissUpdate),
+                    )
+                }
+            }
+        }
+
         if (home.hero.isNotEmpty()) {
             item(key = "hero") {
                 HeroBannerPager(

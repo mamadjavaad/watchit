@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 	"watchit/internal/settings"
+	"watchit/internal/updater"
 	"watchit/internal/winui"
 )
 
@@ -19,6 +20,31 @@ func formatCacheSizeMB(bytes int64) string {
 		return "0.1 MB"
 	}
 	return fmt.Sprintf("%.0f MB", mb)
+}
+
+func splitFirstLines(s string, max int) []string {
+	var out []string
+	cur := ""
+	for _, r := range s {
+		if r == '\r' {
+			continue
+		}
+		if r == '\n' {
+			if cur != "" {
+				out = append(out, cur)
+				if len(out) >= max {
+					return out
+				}
+			}
+			cur = ""
+			continue
+		}
+		cur += string(r)
+	}
+	if cur != "" && len(out) < max {
+		out = append(out, cur)
+	}
+	return out
 }
 
 func formatLimitLabel(limitMB int) string {
@@ -225,6 +251,108 @@ func (a *App) renderSettings() {
 	winui.DrawText(dirLabel, winui.Rect{X: cx, Y: cy, W: innerW, H: 18}, 11, 400, ColTextDim, alignRightEdge(dirLabel), winui.VAlignCenter, false, true)
 
 	y += cacheCardH + 20
+
+	// -----------------------------------------------------------------
+	// Card 1.5: به‌روزرسانی برنامه (GitHub Releases Auto-Updater)
+	// -----------------------------------------------------------------
+	a.dataMu.Lock()
+	updRes := a.updateResult
+	updChecking := a.updateChecking
+	updErr := a.updateErr
+	a.dataMu.Unlock()
+
+	hasUpdate := updRes != nil && updRes.UpdateAvailable
+	updCardH := float32(146)
+	if hasUpdate {
+		updCardH = 190
+	}
+	updCard := winui.Rect{X: contentX, Y: y, W: contentW, H: updCardH}
+	updGlow := a.theme.Preset.Glow
+	if hasUpdate {
+		updGlow = accent
+	}
+	a.drawGlassPanel(updCard, 16, 0.14, updGlow)
+
+	uy := y + cardPad
+	ux := contentX + cardPad
+	uTitle := "به‌روزرسانی برنامه"
+	winui.DrawText(uTitle, winui.Rect{X: ux, Y: uy, W: innerW, H: 26}, 16, 700, ColText, alignRightEdge(uTitle), winui.VAlignCenter, false, true)
+	uy += 28
+
+	curVerStr := fmt.Sprintf("نسخه فعلی: %s", updater.CurrentVersion)
+	statusStr := "برای بررسی آخرین نسخه روی دکمه زیر کلیک کنید"
+	statusCol := ColTextMuted
+	switch {
+	case updChecking:
+		statusStr = "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
+		statusCol = accent
+	case updErr != "":
+		statusStr = "خطا در بررسی: " + updErr
+		statusCol = ColCrimson
+	case hasUpdate:
+		statusStr = fmt.Sprintf("نسخه جدید %s در دسترس است!", updRes.LatestVersion)
+		statusCol = accent
+	case updRes != nil:
+		statusStr = fmt.Sprintf("برنامه به‌روز است ✓ (آخرین نسخه: %s)", updRes.LatestVersion)
+		statusCol = winui.RGBA(134, 239, 172, 0.95)
+	}
+	winui.DrawText(curVerStr, winui.Rect{X: ux, Y: uy, W: innerW * 0.42, H: 20}, 12, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, true)
+	winui.DrawText(statusStr, winui.Rect{X: ux + innerW*0.42, Y: uy, W: innerW * 0.58, H: 20}, 12.5, 600, statusCol, winui.AlignTrailing, winui.VAlignCenter, false, true)
+	uy += 28
+
+	if hasUpdate {
+		noteLine := updRes.Title
+		if updRes.Notes != "" {
+			for _, ln := range splitFirstLines(updRes.Notes, 1) {
+				if ln != "" {
+					noteLine = ln
+				}
+			}
+		}
+		if noteLine != "" {
+			winui.DrawText(noteLine, winui.Rect{X: ux, Y: uy, W: innerW, H: 20}, 11.5, 400, ColTextMuted, alignRightEdge(noteLine), winui.VAlignCenter, false, true)
+		}
+		uy += 28
+	}
+
+	checkBtnW := float32(158)
+	if innerW < 420 {
+		checkBtnW = innerW
+	}
+	checkR := winui.Rect{X: ux + innerW - checkBtnW, Y: uy, W: checkBtnW, H: 36}
+	checkLbl := "بررسی به‌روزرسانی"
+	if updChecking {
+		checkLbl = "در حال بررسی..."
+	}
+	a.drawPillButton(checkR, checkLbl, winui.IconRefresh, 12.5, a.getHover("set:upd:check"), !hasUpdate, accent)
+	a.registerHit("set:upd:check", checkR, true, func(_, _ float32) {
+		a.checkUpdates(true)
+	})
+
+	if hasUpdate && innerW >= 420 {
+		dlBtnW := float32(142)
+		dlBtnR := winui.Rect{X: ux, Y: uy, W: dlBtnW, H: 36}
+		a.drawPillButton(dlBtnR, "دانلود مستقیم", -1, 12.5, a.getHover("set:upd:dl"), true, accent)
+		targetDL := updRes.DownloadURL
+		if targetDL == "" {
+			targetDL = updRes.ReleaseURL
+		}
+		a.registerHit("set:upd:dl", dlBtnR, true, func(_, _ float32) {
+			_ = openBrowserURL(targetDL)
+		})
+
+		ghBtnW := float32(118)
+		ghBtnR := winui.Rect{X: dlBtnR.X + dlBtnW + 8, Y: uy, W: ghBtnW, H: 36}
+		if ghBtnR.X+ghBtnW < checkR.X-8 {
+			a.drawPillButton(ghBtnR, "گیت‌هاب", -1, 12.5, a.getHover("set:upd:gh"), false, accent)
+			relURL := updRes.ReleaseURL
+			a.registerHit("set:upd:gh", ghBtnR, true, func(_, _ float32) {
+				_ = openBrowserURL(relURL)
+			})
+		}
+	}
+
+	y += updCardH + 20
 
 	// -----------------------------------------------------------------
 	// Card 2: ظاهر و تم برنامه (Appearance & Theme)

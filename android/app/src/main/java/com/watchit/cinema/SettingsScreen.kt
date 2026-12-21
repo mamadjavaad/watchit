@@ -92,6 +92,12 @@ fun SettingsScreen(
     current: AppSettings,
     cacheStats: CacheStats,
     theme: ThemeState,
+    appVersion: String,
+    updateInfo: UpdateInfo?,
+    updateChecking: Boolean,
+    updateError: String?,
+    onCheckUpdate: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onUpdateTheme: (AppSettings) -> Unit,
     onUpdateSubtitle: (Float, String) -> Unit,
     onUpdateCacheLimit: (Int) -> Unit,
@@ -334,6 +340,95 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
                             )
+                        }
+                    }
+                }
+            }
+
+            // 1.5. GitHub Releases App Updates Card
+            item {
+                val hasUpdate = updateInfo?.updateAvailable == true
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ColSurface,
+                    border = BorderStroke(1.dp, if (hasUpdate) preset.accent.copy(alpha = 0.6f) else ColBorderHi),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "به‌روزرسانی برنامه",
+                                color = ColText,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            Text(
+                                text = appVersion,
+                                color = ColTextDim,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        val statusText = when {
+                            updateChecking -> "در حال بررسی نسخه‌های جدید در گیت‌هاب..."
+                            updateError != null -> "خطا در بررسی: $updateError"
+                            hasUpdate -> "نسخه جدید ${updateInfo!!.latestVersion} در دسترس است!"
+                            updateInfo != null -> "برنامه به‌روز است ✓ (آخرین نسخه: ${updateInfo.latestVersion})"
+                            else -> "برای بررسی آخرین نسخه روی دکمه زیر بزنید"
+                        }
+                        val statusColor = when {
+                            updateChecking || hasUpdate -> preset.hover
+                            updateError != null -> ColCrimson
+                            updateInfo != null -> Color(0xFF86EFAC)
+                            else -> ColTextMuted
+                        }
+                        Text(
+                            text = statusText,
+                            color = statusColor,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                        )
+                        if (hasUpdate && !updateInfo?.notes.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = updateInfo!!.notes.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(),
+                                color = ColTextMuted,
+                                fontFamily = VazirmatnFontFamily,
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AccentPillButton(
+                                label = if (updateChecking) "در حال بررسی..." else "بررسی آپدیت",
+                                icon = null,
+                                primary = !hasUpdate,
+                                preset = preset,
+                                onClick = onCheckUpdate,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (hasUpdate) {
+                                AccentPillButton(
+                                    label = "دانلود APK",
+                                    icon = null,
+                                    primary = true,
+                                    preset = preset,
+                                    onClick = { onOpenUrl(updateInfo!!.downloadUrl.ifBlank { updateInfo.releaseUrl }) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
