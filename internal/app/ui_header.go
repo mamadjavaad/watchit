@@ -52,7 +52,6 @@ func (a *App) renderHeader() {
 		a.view = ViewHome
 		a.scrollY = 0
 		a.targetScrollY = 0
-		a.settingsOpen = false
 	})
 	x += brandW + 14
 
@@ -68,27 +67,15 @@ func (a *App) renderHeader() {
 	gearCY := gearRect.Y + gearSz*0.5
 
 	thHover := a.getHover("hdr:settings")
-	if a.settingsOpen {
-		a.drawScaledGlow(gearCX, gearCY, gearSz*0.9, gearSz*0.9, a.theme.Preset.Glow, 0.24+0.14*thHover)
-		if a.theme.Preset.UseGradient {
-			a.fillPresetGradient(gearRect, gearSz*0.5, thHover, 1.0)
-			winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, winui.RGBA(120, 148, 224, 0.55))
-		} else {
-			winui.FillRoundedRect(gearRect, gearSz*0.5, lerpColor(accent, a.theme.Preset.Hover, thHover))
-		}
-		winui.DrawIcon(winui.IconGear, gearCX, gearCY, gearSz*0.47, 1.65, a.theme.Preset.OnAccent)
-	} else {
-		if thHover > 0.02 {
-			a.drawScaledGlow(gearCX, gearCY, gearSz*0.85, gearSz*0.85, a.theme.Preset.Glow, 0.16*thHover)
-		}
-		bg := lerpColor(ColPillBg, winui.RGBA(44, 44, 50, 0.96), thHover)
-		winui.FillRoundedRect(gearRect, gearSz*0.5, bg)
-		winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
-		winui.DrawIcon(winui.IconGear, gearCX, gearCY, gearSz*0.47, 1.65, lerpColor(ColTextMuted, ColText, thHover))
+	if thHover > 0.02 {
+		a.drawScaledGlow(gearCX, gearCY, gearSz*0.85, gearSz*0.85, a.theme.Preset.Glow, 0.16*thHover)
 	}
+	bg := lerpColor(ColPillBg, winui.RGBA(44, 44, 50, 0.96), thHover)
+	winui.FillRoundedRect(gearRect, gearSz*0.5, bg)
+	winui.StrokeRoundedRect(gearRect, gearSz*0.5, 1.0, lerpColor(ColBorderHi, accent.WithAlpha(0.75), thHover))
+	winui.DrawIcon(winui.IconGear, gearCX, gearCY, gearSz*0.47, 1.65, lerpColor(ColTextMuted, ColText, thHover))
 	a.registerHit("hdr:settings", gearRect, true, func(_, _ float32) {
-		a.settingsOpen = !a.settingsOpen
-		winui.SetAnimTimer(true)
+		a.openSettings()
 	})
 
 	// Center: Floating Dark Pill Search Bar
@@ -208,7 +195,6 @@ func (a *App) renderDetailBackButton() {
 		winui.DrawText("بازگشت", winui.Rect{X: backRect.X + 34, Y: backRect.Y, W: backRect.W - 44, H: backRect.H}, 13, 600, fg, winui.AlignCenter, winui.VAlignCenter, false, true)
 	}
 	a.registerHit("hdr:back", backRect, true, func(_, _ float32) {
-		a.settingsOpen = false
 		a.goBack()
 	})
 }

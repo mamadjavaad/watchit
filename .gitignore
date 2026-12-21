@@ -6,6 +6,7 @@ watchit.exe~
 *.apk
 *.app/
 dist/
+cache/
 *.log
 *.tmp
 android/.gradle/

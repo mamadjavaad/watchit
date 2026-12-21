@@ -11,6 +11,7 @@ import (
 	"time"
 	"watchit/internal/cache"
 	"watchit/internal/history"
+	"watchit/internal/mediacache"
 	"watchit/internal/model"
 	"watchit/internal/player"
 	"watchit/internal/scraper"
@@ -25,6 +26,7 @@ const (
 	ViewSearch
 	ViewDetail
 	ViewPlayer
+	ViewSettings
 )
 
 type navEntry struct {
@@ -67,13 +69,12 @@ type App struct {
 	height   int
 	dpiScale float32
 
-	settings     settings.Settings
-	theme        ThemeState
-	settingsOpen bool
-	settingsAnim float32
-	launchAt     time.Time
-	splashFade   float32
-	splashDone   bool
+	settings   settings.Settings
+	theme      ThemeState
+	cacheStats mediacache.Stats
+	launchAt   time.Time
+	splashFade float32
+	splashDone bool
 
 	view    ViewKind
 	history []navEntry
@@ -158,6 +159,8 @@ type App struct {
 	watchHistory    []history.Entry
 	activeWatch     *history.Entry
 	lastHistorySave time.Time
+	lastBufCheck    time.Time
+	lastBufFrac     float32
 
 	// Toast
 	toastMsg   string
@@ -200,6 +203,8 @@ func NewApp() *App {
 			winui.PostWake()
 		},
 	)
+	a.player.SetCacheLimitMB(cfg.CacheLimitMB)
+	a.cacheStats = a.player.CacheStats()
 
 	a.loadHome(false)
 	return a
@@ -210,9 +215,29 @@ func (a *App) Run() int {
 	return winui.Run("WatchIt Cinema", 1340, 840, a)
 }
 
+func (a *App) refreshCacheStats() {
+	a.cacheStats = a.player.CacheStats()
+}
+
+func (a *App) openSettings() {
+	if a.view == ViewSettings {
+		return
+	}
+	a.pushHistory()
+	a.view = ViewSettings
+	a.searchFocused = false
+	a.scrollY = 0
+	a.targetScrollY = 0
+	a.refreshCacheStats()
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+}
+
 func (a *App) applySettings(s settings.Settings) {
 	a.settings = s
 	a.theme = resolveTheme(s)
+	a.player.SetCacheLimitMB(s.CacheLimitMB)
+	a.refreshCacheStats()
 	winui.SetAnimTimer(true)
 	winui.RequestRedraw()
 	go func(copyS settings.Settings) {
@@ -356,7 +381,6 @@ func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 	}
 	a.view = ViewDetail
 	a.searchFocused = false
-	a.settingsOpen = false
 	a.scrollY = 0
 	a.targetScrollY = 0
 	delete(a.rowScrollX, "det:cast")
@@ -557,7 +581,6 @@ func (a *App) resumeFromHistory(entry history.Entry) {
 		a.pushHistory()
 	}
 	a.view = ViewPlayer
-	a.settingsOpen = false
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
 	a.playPrefixTitle = entry.Title
@@ -658,6 +681,12 @@ func (a *App) resumeFromHistory(entry history.Entry) {
 }
 
 func (a *App) removeFromHistory(key string) {
+	for _, e := range a.watchHistory {
+		if e.Key == key && e.StreamURL != "" {
+			a.player.RemoveCachedURL(e.StreamURL)
+			break
+		}
+	}
 	a.watchHistory = history.Remove(a.watchHistory, key)
 	if a.activeWatch != nil && a.activeWatch.Key == key {
 		a.activeWatch = nil
@@ -666,6 +695,7 @@ func (a *App) removeFromHistory(key string) {
 		delete(a.rowScrollX, "home:continue")
 		delete(a.rowTargetX, "home:continue")
 	}
+	a.refreshCacheStats()
 	a.saveWatchHistoryAsync()
 	a.showToast("از لیست ادامه تماشا حذف شد")
 	winui.RequestRedraw()
@@ -679,7 +709,6 @@ func (a *App) quickPlayFromURL(pageURL, fallbackTitle string) {
 		a.pushHistory()
 	}
 	a.view = ViewPlayer
-	a.settingsOpen = false
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
 	a.player.Stop()
@@ -783,7 +812,6 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 		a.pushHistory()
 	}
 	a.view = ViewPlayer
-	a.settingsOpen = false
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
 	if prefixTitle != "" {
@@ -1004,18 +1032,6 @@ func (a *App) stepAnimations(dt float32) bool {
 		k = 1.0
 	}
 
-	// Settings drawer slide animation
-	drawerTarget := float32(0)
-	if a.settingsOpen {
-		drawerTarget = 1
-	}
-	if math.Abs(float64(drawerTarget-a.settingsAnim)) > 0.01 {
-		a.settingsAnim += (drawerTarget - a.settingsAnim) * k
-		active = true
-	} else {
-		a.settingsAnim = drawerTarget
-	}
-
 	// Vertical scroll smoothing
 	if math.Abs(float64(a.targetScrollY-a.scrollY)) > 0.4 {
 		a.scrollY += (a.targetScrollY - a.scrollY) * k
@@ -1097,7 +1113,7 @@ func (a *App) stepAnimations(dt float32) bool {
 		active = true
 	}
 
-	if a.view == ViewHome && heroCount > 1 && !a.settingsOpen && time.Now().After(a.heroAutoAt) {
+	if a.view == ViewHome && heroCount > 1 && time.Now().After(a.heroAutoAt) {
 		a.heroIdx = (a.heroIdx + 1) % heroCount
 		a.heroAutoAt = time.Now().Add(7 * time.Second)
 	}
@@ -1202,6 +1218,12 @@ func (a *App) stepAnimations(dt float32) bool {
 		if a.quickPlayLoading || snap.State == player.StateLoading || snap.State == player.StatePlaying {
 			a.spinAngle += dt * 5.4
 			active = true
+		} else if snap.State == player.StatePaused && snap.BufferedFrac < 0.999 && time.Since(a.lastBufCheck) >= 350*time.Millisecond {
+			a.lastBufCheck = time.Now()
+			if math.Abs(float64(snap.BufferedFrac-a.lastBufFrac)) > 0.002 {
+				a.lastBufFrac = snap.BufferedFrac
+				active = true
+			}
 		}
 		if time.Now().Before(a.osdVisibleUntil) {
 			active = true
@@ -1274,12 +1296,12 @@ func (a *App) OnRender(width, height int, dpiScale float32) {
 		winui.SetCursorHidden(false)
 		a.renderDetail()
 		a.renderDetailBackButton()
+	case ViewSettings:
+		winui.SetCursorHidden(false)
+		a.renderSettings()
+		a.renderDetailBackButton()
 	case ViewPlayer:
 		a.renderPlayer()
-	}
-
-	if a.view != ViewPlayer && (a.settingsOpen || a.settingsAnim > 0.01) {
-		a.renderSettingsDrawer()
 	}
 
 	if !a.splashDone {
@@ -1369,13 +1391,7 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	a.pointerY = y
 
 	if button == 3 && down {
-		if a.settingsOpen {
-			a.settingsOpen = false
-			winui.SetAnimTimer(true)
-			winui.RequestRedraw()
-		} else {
-			a.goBack()
-		}
+		a.goBack()
 		return
 	}
 
@@ -1398,7 +1414,7 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	wasFocused := a.searchFocused
-	if a.view != ViewPlayer && a.view != ViewDetail && !a.settingsOpen && a.searchRect.Contains(x, y) {
+	if a.view != ViewPlayer && a.view != ViewDetail && a.view != ViewSettings && a.searchRect.Contains(x, y) {
 		a.searchFocused = true
 	} else {
 		a.searchFocused = false
@@ -1433,10 +1449,6 @@ func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 		a.player.SetVolume(snap.Volume + delta*0.06)
 		a.osdVisibleUntil = time.Now().Add(2500 * time.Millisecond)
 		winui.RequestRedraw()
-		return
-	}
-
-	if a.settingsOpen {
 		return
 	}
 
@@ -1519,15 +1531,7 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		return
 	}
 
-	if a.settingsOpen && vk == winui.VKEscape {
-		a.settingsOpen = false
-		winui.SetAnimTimer(true)
-		winui.RequestRedraw()
-		return
-	}
-
-	if a.view != ViewDetail && ((ctrl && (vk == 'F' || vk == 'f')) || (!a.searchFocused && vk == 0xBF)) {
-		a.settingsOpen = false
+	if a.view != ViewDetail && a.view != ViewSettings && ((ctrl && (vk == 'F' || vk == 'f')) || (!a.searchFocused && vk == 0xBF)) {
 		a.searchFocused = true
 		winui.SetAnimTimer(true)
 		winui.RequestRedraw()
@@ -1575,6 +1579,9 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 		switch a.view {
 		case ViewDetail:
 			a.reloadDetail()
+		case ViewSettings:
+			a.refreshCacheStats()
+			winui.RequestRedraw()
 		case ViewSearch:
 			a.scraper.ClearCache()
 			a.triggerSearch(true)

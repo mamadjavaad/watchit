@@ -1,0 +1,555 @@
+package com.watchit.cinema
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+
+private fun formatBytesLabel(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return when {
+        mb >= 1024.0 -> String.format("%.2f GB", mb / 1024.0)
+        bytes > 0L && mb < 0.1 -> "0.1 MB"
+        else -> String.format("%.0f MB", mb)
+    }
+}
+
+private fun formatLimitMbLabel(limitMb: Int): String {
+    return if (limitMb >= 1024 && limitMb % 1024 == 0) "${limitMb / 1024} GB" else "$limitMb MB"
+}
+
+private val SettingsSubSwatches = listOf(
+    "white" to Color(0xFFFFFFFF),
+    "yellow" to Color(0xFFFFD84D),
+    "cyan" to Color(0xFF67E8F9),
+    "green" to Color(0xFF86EFAC),
+    "orange" to Color(0xFFFDBA74),
+)
+
+@Composable
+fun SettingsScreen(
+    current: AppSettings,
+    cacheStats: CacheStats,
+    theme: ThemeState,
+    onUpdateTheme: (AppSettings) -> Unit,
+    onUpdateSubtitle: (Float, String) -> Unit,
+    onUpdateCacheLimit: (Int) -> Unit,
+    onClearCache: () -> Unit,
+    onReset: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val preset = theme.preset
+    val limitMb = current.cacheLimitMb.coerceIn(100, 10240)
+    val limitBytes = limitMb.toLong() * 1024L * 1024L
+    val usedRatio = if (limitBytes > 0L) (cacheStats.usedBytes.toFloat() / limitBytes.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ColBg),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item {
+                Column(modifier = Modifier.statusBarsPadding().padding(top = 8.dp)) {
+                    Text(
+                        text = "تنظیمات",
+                        color = ColText,
+                        fontFamily = VazirmatnFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "مدیریت حافظه کش پخش آنلاین، ظاهر برنامه و زیرنویس",
+                        color = ColTextMuted,
+                        fontFamily = VazirmatnFontFamily,
+                        fontSize = 12.5.sp,
+                    )
+                }
+            }
+
+            // 1. Streaming Cache Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ColSurface,
+                    border = BorderStroke(1.dp, ColBorderHi),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "حافظه کش پخش آنلاین",
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "پخش آنلاین با کش دیسک هوشمند و دانلود چندکاناله برای کاهش بافرینگ",
+                            color = ColTextMuted,
+                            fontFamily = VazirmatnFontFamily,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${formatBytesLabel(cacheStats.usedBytes)} از ${formatLimitMbLabel(limitMb)}",
+                                color = ColText,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                            )
+                            Text(
+                                text = "${cacheStats.entryCount} ویدیو در کش",
+                                color = ColTextMuted,
+                                fontFamily = VazirmatnFontFamily,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0x1FFFFFFF)),
+                        ) {
+                            if (usedRatio > 0.005f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(usedRatio)
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(presetBrush(preset)),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        val limitPresets = listOf(250 to "250M", 500 to "500M", 1024 to "1G", 2048 to "2G", 4096 to "4G")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            limitPresets.forEach { (mb, label) ->
+                                val active = limitMb == mb
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(17.dp))
+                                        .background(if (active) presetBrush(preset) else SolidColor(Color(0x12FFFFFF)))
+                                        .border(1.dp, if (active) preset.hover else ColBorder, RoundedCornerShape(17.dp))
+                                        .clickable { onUpdateCacheLimit(mb) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) preset.onAccent else ColTextMuted,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x14FFFFFF))
+                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
+                                    .clickable { onUpdateCacheLimit((limitMb - 100).coerceAtLeast(100)) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("−100", color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x0AFFFFFF))
+                                    .border(1.dp, ColBorder, RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(formatLimitMbLabel(limitMb), color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x14FFFFFF))
+                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
+                                    .clickable { onUpdateCacheLimit((limitMb + 100).coerceAtMost(10240)) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+100", color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(19.dp))
+                                .background(ColCrimson.copy(alpha = 0.14f))
+                                .border(1.dp, ColCrimson.copy(alpha = 0.50f), RoundedCornerShape(19.dp))
+                                .clickable(onClick = onClearCache),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = ColCrimson, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "پاک کردن حافظه کش",
+                                color = ColCrimson,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Theme & Appearance Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ColSurface,
+                    border = BorderStroke(1.dp, ColBorderHi),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "ظاهر و تم برنامه",
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+
+                        AccentPresets.chunked(4).forEachIndexed { rIdx, rowPresets ->
+                            if (rIdx > 0) Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                rowPresets.forEach { p ->
+                                    val selected = p.id == current.accentId
+                                    Surface(
+                                        onClick = { onUpdateTheme(current.copy(accentId = p.id)) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF1F2028),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.8.dp else 1.dp,
+                                            color = if (selected) p.hover else ColBorder,
+                                        ),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(presetBrush(p)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (selected) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = p.onAccent,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = p.name,
+                                                color = ColText,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "شدت نورپس‌زمینه (Glow)",
+                            color = ColTextMuted,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val glowModes = listOf(
+                            "off" to "خاموش",
+                            "subtle" to "ملایم",
+                            "cinema" to "سینمایی",
+                            "vivid" to "پرقدرت",
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            glowModes.forEach { (id, label) ->
+                                val selected = current.glowLevel == id
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (selected) presetBrush(preset) else SolidColor(Color(0x12FFFFFF)))
+                                        .border(1.dp, if (selected) preset.hover else ColBorder, RoundedCornerShape(18.dp))
+                                        .clickable { onUpdateTheme(current.copy(glowLevel = id)) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) preset.onAccent else ColTextMuted,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Default Subtitle Preferences Card
+            item {
+                val safeSize = current.subSize.coerceIn(0.70f, 1.70f)
+                val activeSubColor = SettingsSubSwatches.firstOrNull { it.first == current.subColor }?.second ?: Color.White
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ColSurface,
+                    border = BorderStroke(1.dp, ColBorderHi),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "تنظیمات پیش‌فرض زیرنویس",
+                            color = ColText,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x14FFFFFF))
+                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        val next = (((safeSize - 0.1f) * 10).roundToInt() / 10f).coerceIn(0.70f, 1.70f)
+                                        onUpdateSubtitle(next, current.subColor)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("−", color = ColText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x0AFFFFFF))
+                                    .border(1.dp, ColBorder, RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("${(safeSize * 100).roundToInt()}%", color = ColText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x14FFFFFF))
+                                    .border(1.dp, ColBorderHi, RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        val next = (((safeSize + 0.1f) * 10).roundToInt() / 10f).coerceIn(0.70f, 1.70f)
+                                        onUpdateSubtitle(next, current.subColor)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+", color = ColText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsSubSwatches.forEach { (id, col) ->
+                                val selected = current.subColor == id
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(col)
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) preset.hover else ColBorderHi,
+                                            shape = CircleShape,
+                                        )
+                                        .clickable { onUpdateSubtitle(safeSize, id) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xDD000000),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xB8000000))
+                                .border(1.dp, ColBorder, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "نمونه زیرنویس فارسی — WatchIt Cinema",
+                                color = activeSubColor,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = (14.5f * safeSize).coerceAtMost(24f).sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Reset to defaults button
+            item {
+                AccentPillButton(
+                    label = "بازگشت به حالت پیش‌فرض",
+                    icon = null,
+                    primary = false,
+                    preset = preset,
+                    onClick = onReset,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                )
+            }
+        }
+
+        // Floating Back Pill at top-left (visual end in RTL)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(38.dp)
+                .clip(RoundedCornerShape(19.dp))
+                .background(Color(0xBA14151C))
+                .border(1.dp, ColBorderHi, RoundedCornerShape(19.dp))
+                .clickable(onClick = onBack)
+                .padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "بازگشت",
+                color = ColText,
+                fontFamily = VazirmatnFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.ChevronLeft,
+                contentDescription = "بازگشت",
+                tint = ColText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}

@@ -181,6 +181,18 @@ func (a *App) renderPlayer() {
 			progress = 1
 		}
 	}
+	if snap.BufferedFrac > 0 {
+		bufFrac := snap.BufferedFrac
+		if bufFrac < progress {
+			bufFrac = progress
+		} else if bufFrac > 1 {
+			bufFrac = 1
+		}
+		bufW := seekHit.W * bufFrac
+		if bufW > 1 {
+			winui.FillRoundedRect(winui.Rect{X: seekHit.X, Y: trackY, W: bufW, H: barH}, barH*0.5, winui.RGBA(255, 255, 255, 0.50))
+		}
+	}
 	fillW := seekHit.W * progress
 	if fillW > 1 {
 		a.drawScaledGlow(seekHit.X+fillW, trackY+barH*0.5, 22, 12, a.theme.Preset.Glow, 0.30)

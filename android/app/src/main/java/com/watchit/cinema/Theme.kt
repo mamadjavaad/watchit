@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,26 +22,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -423,144 +414,6 @@ fun WatchItHeaderBar(
                 .height(36.dp)
                 .clickable(onClick = onLogoClick),
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsBottomSheet(
-    current: AppSettings,
-    onUpdate: (AppSettings) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val activePreset = AccentPresets.firstOrNull { it.id == current.accentId } ?: AccentPresets.first()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = ColDrawer,
-        contentColor = ColText,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-        ) {
-            Text(
-                text = "ظاهر و تم برنامه",
-                color = ColText,
-                fontFamily = VazirmatnFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "رنگ و گرادیانت تم",
-                color = ColTextMuted,
-                fontFamily = VazirmatnFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(136.dp),
-            ) {
-                items(AccentPresets) { p ->
-                    val selected = p.id == current.accentId
-                    Surface(
-                        onClick = { onUpdate(current.copy(accentId = p.id)) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = ColSurface,
-                        border = BorderStroke(
-                            width = if (selected) 1.8.dp else 1.dp,
-                            color = if (selected) p.hover else ColBorder,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(presetBrush(p)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = p.onAccent,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = p.name,
-                                color = ColText,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "شدت نورپس‌زمینه (Glow)",
-                color = ColTextMuted,
-                fontFamily = VazirmatnFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-
-            val glowModes = listOf(
-                "off" to "خاموش",
-                "subtle" to "ملایم",
-                "cinema" to "سینمایی",
-                "vivid" to "پرقدرت",
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                glowModes.forEach { (id, label) ->
-                    val selected = current.glowLevel == id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) presetBrush(activePreset) else SolidColor(ColSurface))
-                            .border(
-                                1.dp,
-                                if (selected) activePreset.hover else ColBorder,
-                                RoundedCornerShape(18.dp),
-                            )
-                            .clickable { onUpdate(current.copy(glowLevel = id)) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) activePreset.onAccent else ColTextMuted,
-                            fontFamily = VazirmatnFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

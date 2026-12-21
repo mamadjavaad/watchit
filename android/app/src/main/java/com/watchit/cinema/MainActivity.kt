@@ -39,20 +39,21 @@ private sealed interface Route {
     data class Search(val query: String) : Route
     data class Detail(val url: String) : Route
     data class Player(val launch: ExoPlayerLaunch) : Route
+    data object Settings : Route
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        WatchItCore.init(filesDir.absolutePath)
+        WatchItCore.init(filesDir.absolutePath, cacheDir.absolutePath)
 
         setContent {
             val scope = rememberCoroutineScope()
             val snackbarHostState = remember { SnackbarHostState() }
 
             var appSettings by remember { mutableStateOf(AppSettings()) }
-            var showSettings by remember { mutableStateOf(false) }
+            var cacheStats by remember { mutableStateOf(CacheStats()) }
             var splashMinElapsed by remember { mutableStateOf(false) }
             val theme = resolveTheme(appSettings)
 
@@ -238,6 +239,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 appSettings = WatchItCore.getSettings()
+                cacheStats = WatchItCore.getCacheStats()
                 watchHistory = WatchItCore.getHistory()
                 loadHome(false)
             }
@@ -247,10 +249,8 @@ class MainActivity : ComponentActivity() {
                 splashMinElapsed = true
             }
 
-            BackHandler(enabled = backStack.size > 1 || showSettings) {
-                if (showSettings) {
-                    showSettings = false
-                } else if (backStack.size > 1) {
+            BackHandler(enabled = backStack.size > 1) {
+                if (backStack.size > 1) {
                     quickPlayLoading = false
                     quickPlayError = null
                     backStack.removeAt(backStack.lastIndex)
@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
 
                                 else -> {
                                     Column(modifier = Modifier.fillMaxSize()) {
-                                        if (currentRoute !is Route.Detail) {
+                                        if (currentRoute !is Route.Detail && currentRoute !is Route.Settings) {
                                             WatchItHeaderBar(
                                                 searchQuery = searchQuery,
                                                 onSearchChange = { q ->
@@ -360,7 +360,12 @@ class MainActivity : ComponentActivity() {
                                                     backStack.clear()
                                                     backStack.add(Route.Home)
                                                 },
-                                                onSettingsClick = { showSettings = true },
+                                                onSettingsClick = {
+                                                    if (currentRoute !is Route.Settings) {
+                                                        backStack.add(Route.Settings)
+                                                        scope.launch { cacheStats = WatchItCore.getCacheStats() }
+                                                    }
+                                                },
                                                 preset = theme.preset,
                                             )
                                         }
@@ -414,22 +419,54 @@ class MainActivity : ComponentActivity() {
                                                     onCopy = ::copyToClipboard,
                                                 )
 
+                                                is Route.Settings -> SettingsScreen(
+                                                    current = appSettings,
+                                                    cacheStats = cacheStats,
+                                                    theme = theme,
+                                                    onUpdateTheme = { next ->
+                                                        appSettings = next
+                                                        scope.launch { WatchItCore.saveSettings(next) }
+                                                    },
+                                                    onUpdateSubtitle = { sz, col ->
+                                                        appSettings = appSettings.copy(subSize = sz, subColor = col)
+                                                        scope.launch { WatchItCore.saveSubtitleSettings(sz, col) }
+                                                    },
+                                                    onUpdateCacheLimit = { mb ->
+                                                        appSettings = appSettings.copy(cacheLimitMb = mb)
+                                                        scope.launch {
+                                                            WatchItCore.saveCacheLimitMb(mb)
+                                                            cacheStats = WatchItCore.getCacheStats()
+                                                        }
+                                                    },
+                                                    onClearCache = {
+                                                        scope.launch {
+                                                            WatchItCore.clearMediaCache()
+                                                            cacheStats = WatchItCore.getCacheStats()
+                                                            showToast("حافظه کش پاک شد")
+                                                        }
+                                                    },
+                                                    onReset = {
+                                                        scope.launch {
+                                                            appSettings = WatchItCore.resetSettings()
+                                                            cacheStats = WatchItCore.getCacheStats()
+                                                            showToast("تنظیمات به حالت پیش‌فرض بازگشت")
+                                                        }
+                                                    },
+                                                    onBack = {
+                                                        if (backStack.size > 1) {
+                                                            backStack.removeAt(backStack.lastIndex)
+                                                        } else {
+                                                            backStack.clear()
+                                                            backStack.add(Route.Home)
+                                                        }
+                                                    },
+                                                )
+
                                                 is Route.Player -> Unit
                                             }
                                         }
                                     }
                                 }
-                            }
-
-                            if (showSettings) {
-                                SettingsBottomSheet(
-                                    current = appSettings,
-                                    onUpdate = { next ->
-                                        appSettings = next
-                                        scope.launch { WatchItCore.saveSettings(next) }
-                                    },
-                                    onDismiss = { showSettings = false },
-                                )
                             }
 
                             val homeReady = !homeLoading || homePage != null || homeError != null

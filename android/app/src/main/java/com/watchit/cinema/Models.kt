@@ -175,6 +175,20 @@ data class AppSettings(
     val glowLevel: String = "cinema",
     val subSize: Float = 1.0f,
     val subColor: String = "white",
+    val cacheLimitMb: Int = 500,
+)
+
+data class CacheStats(
+    val usedBytes: Long = 0L,
+    val limitBytes: Long = 500L * 1024L * 1024L,
+    val limitMb: Int = 500,
+    val entryCount: Int = 0,
+    val cacheDir: String = "",
+)
+
+data class StreamProxyHandle(
+    val token: String,
+    val localUrl: String,
 )
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -400,8 +414,11 @@ private fun HistoryEntry.toJsonString(): String {
 }
 
 object WatchItCore {
-    fun init(dataDir: String) {
+    fun init(dataDir: String, cacheDir: String = "") {
         Mobilecore.init(dataDir)
+        if (cacheDir.isNotBlank()) {
+            Mobilecore.initCache(cacheDir)
+        }
     }
 
     fun userAgent(): String = Mobilecore.getUserAgent()
@@ -473,11 +490,14 @@ object WatchItCore {
         val obj = JSONObject(Mobilecore.getSettingsJSON())
         val rawSize = obj.optDouble("sub_size", 1.0).toFloat()
         val safeSize = if (rawSize in 0.70f..1.75f) rawSize else 1.0f
+        val rawLimit = obj.optInt("cache_limit_mb", 500)
+        val safeLimit = if (rawLimit in 100..10240) rawLimit else 500
         AppSettings(
             accentId = obj.optString("accent_id", "midnight_indigo"),
             glowLevel = obj.optString("glow_level", "cinema"),
             subSize = safeSize,
             subColor = obj.optString("sub_color", "white").ifBlank { "white" },
+            cacheLimitMb = safeLimit,
         )
     }
 
@@ -487,5 +507,54 @@ object WatchItCore {
 
     suspend fun saveSubtitleSettings(subSize: Float, subColor: String) = withContext(Dispatchers.IO) {
         Mobilecore.saveSubtitleSettingsJSON(subSize.toDouble(), subColor)
+    }
+
+    suspend fun saveCacheLimitMb(limitMb: Int) = withContext(Dispatchers.IO) {
+        Mobilecore.saveCacheLimitMB(limitMb.toLong())
+    }
+
+    suspend fun getCacheStats(): CacheStats = withContext(Dispatchers.IO) {
+        val obj = JSONObject(Mobilecore.getCacheStatsJSON())
+        CacheStats(
+            usedBytes = obj.optLong("used_bytes", 0L),
+            limitBytes = obj.optLong("limit_bytes", 500L * 1024L * 1024L),
+            limitMb = obj.optInt("limit_mb", 500),
+            entryCount = obj.optInt("entry_count", 0),
+            cacheDir = obj.optString("cache_dir", ""),
+        )
+    }
+
+    suspend fun clearMediaCache() = withContext(Dispatchers.IO) {
+        Mobilecore.clearMediaCache()
+    }
+
+    suspend fun resetSettings(): AppSettings = withContext(Dispatchers.IO) {
+        val obj = JSONObject(Mobilecore.resetSettingsJSON())
+        AppSettings(
+            accentId = obj.optString("accent_id", "midnight_indigo"),
+            glowLevel = obj.optString("glow_level", "cinema"),
+            subSize = obj.optDouble("sub_size", 1.0).toFloat(),
+            subColor = obj.optString("sub_color", "white").ifBlank { "white" },
+            cacheLimitMb = obj.optInt("cache_limit_mb", 500),
+        )
+    }
+
+    suspend fun startStreamProxy(mediaUrl: String): StreamProxyHandle = withContext(Dispatchers.IO) {
+        val obj = JSONObject(Mobilecore.startStreamProxy(mediaUrl))
+        StreamProxyHandle(
+            token = obj.optString("token"),
+            localUrl = obj.optString("local_url"),
+        )
+    }
+
+    fun stopStreamProxy(token: String) {
+        if (token.isNotBlank()) {
+            Mobilecore.stopStreamProxy(token)
+        }
+    }
+
+    fun getStreamBufferedFraction(token: String): Float {
+        if (token.isBlank()) return 0f
+        return Mobilecore.getStreamBufferedFraction(token).toFloat().coerceIn(0f, 1f)
     }
 }

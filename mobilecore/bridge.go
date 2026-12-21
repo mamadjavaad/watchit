@@ -4,6 +4,8 @@ package mobilecore
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,17 +13,40 @@ import (
 	"sync"
 	"time"
 	"watchit/internal/history"
+	"watchit/internal/mediacache"
 	"watchit/internal/model"
 	"watchit/internal/scraper"
 	"watchit/internal/settings"
 )
 
 var (
-	mu          sync.Mutex
-	client      *scraper.Client
-	detailCache = make(map[string]*model.MediaDetail)
-	folderCache = make(map[string][]model.DownloadItem)
+	mu            sync.Mutex
+	client        *scraper.Client
+	detailCache   = make(map[string]*model.MediaDetail)
+	folderCache   = make(map[string][]model.DownloadItem)
+	cacheMgr      *mediacache.Manager
+	proxyMu       sync.Mutex
+	activeProxies = make(map[string]*mediacache.Proxy)
 )
+
+func getCacheManager() *mediacache.Manager {
+	mu.Lock()
+	defer mu.Unlock()
+	if cacheMgr == nil {
+		cacheMgr = mediacache.NewManager(mediacache.DefaultCacheDir(), settings.Load().CacheLimitMB)
+	}
+	return cacheMgr
+}
+
+// InitCache configures the writable streaming cache directory (e.g. Android context.cacheDir).
+func InitCache(cacheDir string) {
+	if strings.TrimSpace(cacheDir) != "" {
+		_ = os.Setenv("WATCHIT_CACHE_DIR", cacheDir)
+	}
+	mu.Lock()
+	cacheMgr = mediacache.NewManager(cacheDir, settings.Load().CacheLimitMB)
+	mu.Unlock()
+}
 
 func getClient() *scraper.Client {
 	mu.Lock()
@@ -488,7 +513,14 @@ func UpsertHistoryJSON(entryJSON string) string {
 
 // RemoveHistory deletes an entry by key and returns the updated Continue Watching list as JSON.
 func RemoveHistory(key string) string {
-	list := history.Remove(history.Load(), key)
+	entries := history.Load()
+	for _, e := range entries {
+		if e.Key == key && e.StreamURL != "" {
+			_ = getCacheManager().RemoveURL(e.StreamURL)
+			break
+		}
+	}
+	list := history.Remove(entries, key)
 	_ = history.Save(list)
 	if list == nil {
 		list = []history.Entry{}
@@ -536,4 +568,94 @@ func SaveSubtitleSettingsJSON(subSize float64, subColor string) error {
 	cur.SubSize = float32(subSize)
 	cur.SubColor = subColor
 	return settings.Save(cur)
+}
+
+// SaveCacheLimitMB validates and persists the streaming disk cache limit and applies LRU eviction.
+func SaveCacheLimitMB(limitMB int) error {
+	if limitMB < settings.MinCacheLimitMB {
+		limitMB = settings.MinCacheLimitMB
+	} else if limitMB > settings.MaxCacheLimitMB {
+		limitMB = settings.MaxCacheLimitMB
+	}
+	cur := settings.Load()
+	cur.CacheLimitMB = limitMB
+	getCacheManager().SetLimitMB(limitMB)
+	return settings.Save(cur)
+}
+
+// GetCacheStatsJSON returns disk usage stats for the streaming media cache as JSON.
+func GetCacheStatsJSON() string {
+	raw, _ := json.Marshal(getCacheManager().Stats())
+	return string(raw)
+}
+
+// ClearMediaCache deletes all inactive cached media entries from disk.
+func ClearMediaCache() error {
+	return getCacheManager().Clear()
+}
+
+// ResetSettingsJSON resets all user settings to defaults and returns the updated settings JSON.
+func ResetSettingsJSON() string {
+	def := settings.Default()
+	_ = settings.Save(def)
+	getCacheManager().SetLimitMB(def.CacheLimitMB)
+	raw, _ := json.Marshal(def)
+	return string(raw)
+}
+
+type streamProxyHandle struct {
+	Token    string `json:"token"`
+	LocalURL string `json:"local_url"`
+}
+
+// StartStreamProxy launches a cached multi-connection loopback proxy for mediaURL.
+func StartStreamProxy(mediaURL string) (string, error) {
+	if strings.TrimSpace(mediaURL) == "" {
+		return "", errors.New("empty media url")
+	}
+	pr, err := mediacache.StartProxy(context.Background(), getCacheManager(), mediaURL, nil)
+	if err != nil {
+		return "", err
+	}
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	token := hex.EncodeToString(b[:])
+
+	proxyMu.Lock()
+	if activeProxies == nil {
+		activeProxies = make(map[string]*mediacache.Proxy)
+	}
+	activeProxies[token] = pr
+	proxyMu.Unlock()
+
+	raw, err := json.Marshal(streamProxyHandle{Token: token, LocalURL: pr.URL()})
+	return string(raw), err
+}
+
+// StopStreamProxy cancels and releases a previously started loopback caching proxy.
+func StopStreamProxy(token string) {
+	if token == "" {
+		return
+	}
+	proxyMu.Lock()
+	pr := activeProxies[token]
+	delete(activeProxies, token)
+	proxyMu.Unlock()
+	if pr != nil {
+		pr.Close()
+	}
+}
+
+// GetStreamBufferedFraction returns the contiguous cached frontier [0..1] for an active proxy token.
+func GetStreamBufferedFraction(token string) float64 {
+	if token == "" {
+		return 0
+	}
+	proxyMu.Lock()
+	pr := activeProxies[token]
+	proxyMu.Unlock()
+	if pr == nil {
+		return 0
+	}
+	return pr.BufferedFraction()
 }

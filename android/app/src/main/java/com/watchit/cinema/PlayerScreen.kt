@@ -96,6 +96,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -178,6 +179,8 @@ fun PlayerScreen(
     var playbackError by remember { mutableStateOf<String?>(null) }
     var positionSec by remember { mutableDoubleStateOf(launch.startPositionSec) }
     var durationSec by remember { mutableDoubleStateOf(0.0) }
+    var bufferedFrac by remember { mutableFloatStateOf(0f) }
+    var activeProxyToken by remember { mutableStateOf("") }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var speed by remember { mutableFloatStateOf(1.0f) }
@@ -244,8 +247,12 @@ fun PlayerScreen(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(25_000)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 90_000, 1_500, 2_500)
+            .build()
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
     }
@@ -362,6 +369,10 @@ fun PlayerScreen(
         exoPlayer.addListener(listener)
         onDispose {
             persistProgress()
+            if (activeProxyToken.isNotBlank()) {
+                WatchItCore.stopStreamProxy(activeProxyToken)
+                activeProxyToken = ""
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -374,12 +385,25 @@ fun PlayerScreen(
 
         playbackError = null
         isBuffering = true
+        bufferedFrac = 0f
         autoPickedPersianSub = false
         val startMs = if (item.url == launch.playlist.getOrNull(launch.playlistIdx)?.url && launch.startPositionSec > 1.0) {
             (launch.startPositionSec * 1000.0).toLong()
         } else 0L
 
-        exoPlayer.setMediaItem(MediaItem.fromUri(item.url), startMs)
+        if (activeProxyToken.isNotBlank()) {
+            WatchItCore.stopStreamProxy(activeProxyToken)
+            activeProxyToken = ""
+        }
+        val playUrl = try {
+            val handle = WatchItCore.startStreamProxy(item.url)
+            activeProxyToken = handle.token
+            handle.localUrl.ifBlank { item.url }
+        } catch (_: Exception) {
+            item.url
+        }
+
+        exoPlayer.setMediaItem(MediaItem.fromUri(playUrl), startMs)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
 
@@ -422,6 +446,13 @@ fun PlayerScreen(
             if (exoPlayer.duration > 0 && exoPlayer.duration != C.TIME_UNSET) {
                 durationSec = exoPlayer.duration / 1000.0
             }
+            val exoBuf = if (durationSec > 0 && exoPlayer.bufferedPosition >= 0) {
+                ((exoPlayer.bufferedPosition / 1000.0) / durationSec).toFloat().coerceIn(0f, 1f)
+            } else 0f
+            val proxyBuf = if (activeProxyToken.isNotBlank()) {
+                WatchItCore.getStreamBufferedFraction(activeProxyToken)
+            } else 0f
+            bufferedFrac = maxOf(exoBuf, proxyBuf).coerceIn(0f, 1f)
             saveTick++
             if (saveTick >= 8) {
                 saveTick = 0
@@ -688,32 +719,56 @@ fun PlayerScreen(
 
                         val frac = if (isScrubbing) scrubFraction
                         else if (durationSec > 0) (positionSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
+                        val bufDisplay = maxOf(bufferedFrac, frac).coerceIn(0f, 1f)
 
-                        Slider(
-                            value = frac,
-                            onValueChange = {
-                                isScrubbing = true
-                                scrubFraction = it
-                                showOsd = true
-                            },
-                            onValueChangeFinished = {
-                                isScrubbing = false
-                                if (durationSec > 0) {
-                                    val targetMs = (scrubFraction * durationSec * 1000.0).toLong()
-                                    exoPlayer.seekTo(targetMs)
-                                    positionSec = targetMs / 1000.0
-                                    persistProgress(positionSec)
-                                }
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = preset.hover,
-                                activeTrackColor = preset.hover,
-                                inactiveTrackColor = Color(0x47FFFFFF),
-                            ),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(28.dp),
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0x47FFFFFF)),
+                            ) {
+                                if (bufDisplay > 0.004f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(bufDisplay)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0x80FFFFFF)),
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = frac,
+                                onValueChange = {
+                                    isScrubbing = true
+                                    scrubFraction = it
+                                    showOsd = true
+                                },
+                                onValueChangeFinished = {
+                                    isScrubbing = false
+                                    if (durationSec > 0) {
+                                        val targetMs = (scrubFraction * durationSec * 1000.0).toLong()
+                                        exoPlayer.seekTo(targetMs)
+                                        positionSec = targetMs / 1000.0
+                                        persistProgress(positionSec)
+                                    }
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = preset.hover,
+                                    activeTrackColor = preset.hover,
+                                    inactiveTrackColor = Color.Transparent,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

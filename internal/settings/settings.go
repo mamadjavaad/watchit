@@ -7,27 +7,32 @@ import (
 )
 
 const (
-	DefaultAccentID  = "midnight_indigo"
-	DefaultGlowLevel = "cinema"
-	DefaultSubSize   = float32(1.0)
-	DefaultSubColor  = "white"
+	DefaultAccentID     = "midnight_indigo"
+	DefaultGlowLevel    = "cinema"
+	DefaultSubSize      = float32(1.0)
+	DefaultSubColor     = "white"
+	DefaultCacheLimitMB = 500
+	MinCacheLimitMB     = 100
+	MaxCacheLimitMB     = 10240
 )
 
 // Settings stores persisted user UI preferences.
 type Settings struct {
-	AccentID  string  `json:"accent_id"`
-	GlowLevel string  `json:"glow_level"` // "off", "subtle", "cinema", "vivid"
-	SubSize   float32 `json:"sub_size,omitempty"`
-	SubColor  string  `json:"sub_color,omitempty"`
+	AccentID     string  `json:"accent_id"`
+	GlowLevel    string  `json:"glow_level"` // "off", "subtle", "cinema", "vivid"
+	SubSize      float32 `json:"sub_size,omitempty"`
+	SubColor     string  `json:"sub_color,omitempty"`
+	CacheLimitMB int     `json:"cache_limit_mb,omitempty"`
 }
 
 // Default returns the default Netflix-inspired cinema theme settings.
 func Default() Settings {
 	return Settings{
-		AccentID:  DefaultAccentID,
-		GlowLevel: DefaultGlowLevel,
-		SubSize:   DefaultSubSize,
-		SubColor:  DefaultSubColor,
+		AccentID:     DefaultAccentID,
+		GlowLevel:    DefaultGlowLevel,
+		SubSize:      DefaultSubSize,
+		SubColor:     DefaultSubColor,
+		CacheLimitMB: DefaultCacheLimitMB,
 	}
 }
 
@@ -76,6 +81,9 @@ func loadFromPath(path string) Settings {
 	case "white", "yellow", "cyan", "green", "orange":
 	default:
 		s.SubColor = def.SubColor
+	}
+	if s.CacheLimitMB < MinCacheLimitMB || s.CacheLimitMB > MaxCacheLimitMB {
+		s.CacheLimitMB = def.CacheLimitMB
 	}
 	return s
 }

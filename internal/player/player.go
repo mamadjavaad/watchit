@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"watchit/internal/mediacache"
 	"watchit/internal/scraper"
+	"watchit/internal/settings"
 )
 
 // State represents the playback lifecycle.
@@ -43,18 +45,20 @@ type Snapshot struct {
 	SubIndex    int
 	SubOffset   float64
 	ActiveSub   string
-	VideoWidth  int
-	VideoHeight int
-	ErrorMsg    string
-	GlowR       float32
-	GlowG       float32
-	GlowB       float32
+	VideoWidth   int
+	VideoHeight  int
+	BufferedFrac float32
+	ErrorMsg     string
+	GlowR        float32
+	GlowG        float32
+	GlowB        float32
 }
 
 // Player streams video + audio using a single ffmpeg subprocess and WinMM waveOut.
 type Player struct {
 	ffmpegPath  string
 	ffprobePath string
+	cacheMgr    *mediacache.Manager
 	onFrame     func(w, h int, bgra []byte)
 	onState     func()
 
@@ -62,6 +66,9 @@ type Player struct {
 	state        State
 	title        string
 	mediaURL     string
+	proxyURL     string
+	activeProxy  *mediacache.Proxy
+	proxyCancel  context.CancelFunc
 	info         *MediaInfo
 	position     float64
 	seekBase     float64
@@ -103,6 +110,7 @@ func New(onFrame func(w, h int, bgra []byte), onState func()) *Player {
 	p := &Player{
 		ffmpegPath:   ff,
 		ffprobePath:  fp,
+		cacheMgr:     mediacache.NewManager(mediacache.DefaultCacheDir(), settings.DefaultCacheLimitMB),
 		onFrame:      onFrame,
 		onState:      onState,
 		volume:       0.85,
@@ -132,6 +140,36 @@ func (p *Player) SetMaxWidth(w int) {
 	p.mu.Unlock()
 }
 
+// SetCacheLimitMB updates the streaming disk cache cap in megabytes and evicts LRU data if needed.
+func (p *Player) SetCacheLimitMB(limitMB int) {
+	if p.cacheMgr != nil {
+		p.cacheMgr.SetLimitMB(limitMB)
+	}
+}
+
+// CacheStats returns disk usage statistics for the streaming media cache.
+func (p *Player) CacheStats() mediacache.Stats {
+	if p.cacheMgr == nil {
+		return mediacache.Stats{}
+	}
+	return p.cacheMgr.Stats()
+}
+
+// ClearCache deletes all inactive cached media entries from disk.
+func (p *Player) ClearCache() error {
+	if p.cacheMgr == nil {
+		return nil
+	}
+	return p.cacheMgr.Clear()
+}
+
+// RemoveCachedURL deletes cached chunks for mediaURL if it is not currently playing.
+func (p *Player) RemoveCachedURL(mediaURL string) {
+	if p.cacheMgr != nil {
+		_ = p.cacheMgr.RemoveURL(mediaURL)
+	}
+}
+
 // Snapshot returns a thread-safe snapshot of current playback state.
 func (p *Player) Snapshot() Snapshot {
 	p.mu.Lock()
@@ -145,6 +183,7 @@ func (p *Player) Snapshot() Snapshot {
 	pos := p.position
 	subIdx := p.subIndex
 	subOff := p.subOffset
+	proxy := p.activeProxy
 	snap := Snapshot{
 		State:       p.state,
 		Title:       p.title,
@@ -167,6 +206,16 @@ func (p *Player) Snapshot() Snapshot {
 		GlowB:       p.glowB,
 	}
 	p.mu.Unlock()
+
+	if proxy != nil {
+		bf := float32(proxy.BufferedFraction())
+		if bf < 0 {
+			bf = 0
+		} else if bf > 1 {
+			bf = 1
+		}
+		snap.BufferedFrac = bf
+	}
 
 	if subIdx >= 0 && subIdx < len(subTracks) && !IsBitmapSubCodec(subTracks[subIdx].Codec) {
 		snap.ActiveSub = p.activeSubtitleAt(pos - subOff)
@@ -243,6 +292,7 @@ func (p *Player) OpenAt(mediaURL, title string, startSec float64) {
 	gen := p.sessionGen
 	p.title = title
 	p.mediaURL = mediaURL
+	p.proxyURL = ""
 	p.position = startSec
 	p.seekBase = startSec
 	p.audioIndex = 0
@@ -259,20 +309,46 @@ func (p *Player) OpenAt(mediaURL, title string, startSec float64) {
 	p.cancelStream = cancel
 	done := make(chan struct{})
 	p.streamDone = done
+
+	var proxy *mediacache.Proxy
+	var proxyCancel context.CancelFunc
+	probeTarget := mediaURL
+	if needsLocalProxy(mediaURL) {
+		pCtx, pCancel := context.WithCancel(context.Background())
+		if pr, pErr := mediacache.StartProxy(pCtx, p.cacheMgr, mediaURL, nil); pErr == nil {
+			proxy = pr
+			proxyCancel = pCancel
+			p.activeProxy = pr
+			p.proxyCancel = pCancel
+			p.proxyURL = pr.URL()
+			probeTarget = pr.URL()
+		} else {
+			pCancel()
+		}
+	}
 	p.mu.Unlock()
 	p.notifyState()
 
 	go func() {
 		defer close(done)
 		probeCtx, probeCancel := context.WithTimeout(ctx, 20*time.Second)
-		info, err := Probe(probeCtx, p.ffprobePath, mediaURL)
+		info, err := Probe(probeCtx, p.ffprobePath, probeTarget)
 		probeCancel()
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
+			if proxyCancel != nil {
+				proxyCancel()
+			}
+			if proxy != nil {
+				proxy.Close()
+			}
 			p.mu.Lock()
 			if p.sessionGen == gen {
+				p.activeProxy = nil
+				p.proxyCancel = nil
+				p.proxyURL = ""
 				p.state = StateError
 				p.errorMsg = err.Error()
 			}
@@ -315,6 +391,11 @@ func (p *Player) Stop() {
 	p.pausedCond.Broadcast()
 	wo := p.waveOut
 	p.waveOut = nil
+	oldProxy := p.activeProxy
+	p.activeProxy = nil
+	oldProxyCancel := p.proxyCancel
+	p.proxyCancel = nil
+	p.proxyURL = ""
 	p.state = StateIdle
 	p.position = 0
 	p.mu.Unlock()
@@ -327,6 +408,12 @@ func (p *Player) Stop() {
 	}
 	if done != nil {
 		<-done
+	}
+	if oldProxyCancel != nil {
+		oldProxyCancel()
+	}
+	if oldProxy != nil {
+		oldProxy.Close()
 	}
 
 	p.frameMu.Lock()
@@ -599,6 +686,7 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	}
 	info := p.info
 	mediaURL := p.mediaURL
+	proxyURL := p.proxyURL
 	audioIdx := p.audioIndex
 	subIdx := p.subIndex
 	speed := p.speed
@@ -659,7 +747,9 @@ func (p *Player) runStream(ctx context.Context, gen uint64, seekSec float64) {
 	}
 
 	streamURL := mediaURL
-	if needsLocalTLSProxy(mediaURL) {
+	if proxyURL != "" {
+		streamURL = proxyURL
+	} else if needsLocalTLSProxy(mediaURL) {
 		proxy, err := startMediaProxy(ctx, mediaURL)
 		if err != nil {
 			if wo != nil {
