@@ -18,6 +18,7 @@ import (
 	"watchit/internal/player"
 	"watchit/internal/scraper"
 	"watchit/internal/settings"
+	"watchit/internal/subtitle"
 	"watchit/internal/updater"
 	"watchit/internal/winui"
 )
@@ -176,12 +177,22 @@ type App struct {
 	toastMsg   string
 	toastUntil time.Time
 
-	// GitHub Releases updater & external subtitle picker state
-	updateResult    *updater.CheckResult
-	updateChecking  bool
-	updateErr       string
-	updateDismissed bool
-	pickingSub      bool
+	// GitHub Releases updater & external/online subtitle picker state
+	updateResult     *updater.CheckResult
+	updateChecking   bool
+	updateErr        string
+	updateDismissed  bool
+	pickingSub       bool
+	onlineSubOpen    bool
+	onlineSubLoading bool
+	onlineSubErr     string
+	onlineSubResults []subtitle.OnlineResult
+	onlineSubScrollY float32
+	onlineSubMaxScr  float32
+	onlineSubRect    winui.Rect
+	onlineSubGen     uint64
+	onlineSubBusyURL string
+	onlineSubForURL  string
 }
 
 // NewApp constructs the WatchIt application controller.
@@ -266,6 +277,112 @@ func (a *App) checkUpdates(userTriggered bool) {
 			} else {
 				a.showToast("برنامه به‌روز است ✓")
 			}
+		}
+		winui.PostWake()
+	}()
+}
+
+func (a *App) openOnlineSubtitleSearch(force bool) {
+	a.onlineSubOpen = true
+	a.onlineSubScrollY = 0
+
+	var curURL, epHint string
+	if a.playlistIdx >= 0 && a.playlistIdx < len(a.playlist) {
+		it := a.playlist[a.playlistIdx]
+		curURL = it.URL
+		epHint = it.Label + " " + it.URL
+	}
+	if !force && a.onlineSubForURL == curURL && len(a.onlineSubResults) > 0 && !a.onlineSubLoading {
+		return
+	}
+
+	a.dataMu.Lock()
+	det := a.detail
+	a.dataMu.Unlock()
+
+	var q subtitle.SearchQuery
+	if det != nil {
+		q.IMDbID = det.IMDbID
+		q.Title = det.Title
+		q.Year = det.Year
+		q.IsSeries = det.IsSeries
+	}
+	if q.Title == "" {
+		q.Title = a.playPrefixTitle
+	}
+	if a.activeWatch != nil {
+		if q.Title == "" {
+			q.Title = a.activeWatch.Title
+		}
+		if !q.IsSeries {
+			q.IsSeries = a.activeWatch.IsSeries
+		}
+		if a.activeWatch.SeasonTitle != "" {
+			epHint = a.activeWatch.SeasonTitle + " " + epHint
+		}
+	}
+	q.EpHint = epHint
+
+	a.onlineSubGen++
+	gen := a.onlineSubGen
+	a.onlineSubLoading = true
+	a.onlineSubErr = ""
+	a.onlineSubResults = nil
+	a.onlineSubForURL = curURL
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+
+	go func(searchQ subtitle.SearchQuery) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		results, err := subtitle.SearchOnline(ctx, searchQ)
+		a.dataMu.Lock()
+		if a.onlineSubGen != gen {
+			a.dataMu.Unlock()
+			return
+		}
+		a.onlineSubLoading = false
+		if err != nil {
+			a.onlineSubErr = err.Error()
+		} else if len(results) == 0 {
+			a.onlineSubErr = "زیرنویسی برای این عنوان پیدا نشد"
+		} else {
+			a.onlineSubResults = results
+		}
+		a.dataMu.Unlock()
+		winui.PostWake()
+	}(q)
+}
+
+func (a *App) applyOnlineSubtitle(res subtitle.OnlineResult) {
+	if a.onlineSubBusyURL != "" {
+		return
+	}
+	gen := a.onlineSubGen
+	a.onlineSubBusyURL = res.DownloadURL
+	winui.SetAnimTimer(true)
+	winui.RequestRedraw()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cues, name, err := subtitle.DownloadAndParse(ctx, res)
+		a.dataMu.Lock()
+		if a.onlineSubGen != gen {
+			a.dataMu.Unlock()
+			return
+		}
+		a.onlineSubBusyURL = ""
+		a.dataMu.Unlock()
+
+		if err != nil {
+			a.showToast(err.Error())
+		} else if setErr := a.player.SetExternalSubtitleCues(name, cues); setErr != nil {
+			a.showToast(setErr.Error())
+		} else {
+			a.trackMenuOpen = false
+			a.onlineSubOpen = false
+			a.showToast("زیرنویس آنلاین فعال شد: " + name)
 		}
 		winui.PostWake()
 	}()
@@ -1059,6 +1176,15 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 
 	a.lastVideoSeq = 0
 	a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+	a.onlineSubOpen = false
+	a.onlineSubLoading = false
+	a.onlineSubErr = ""
+	a.onlineSubResults = nil
+	a.onlineSubScrollY = 0
+	a.onlineSubMaxScr = 0
+	a.onlineSubBusyURL = ""
+	a.onlineSubForURL = ""
+	a.onlineSubGen++
 
 	a.player.Open(item.URL, formatPlayTitle(a.playPrefixTitle, item))
 	winui.SetAnimTimer(true)
@@ -1358,7 +1484,7 @@ func (a *App) stepAnimations(dt float32) bool {
 		}
 
 		snap := a.player.Snapshot()
-		if a.quickPlayLoading || snap.State == player.StateLoading || snap.State == player.StatePlaying {
+		if a.quickPlayLoading || a.onlineSubLoading || a.onlineSubBusyURL != "" || snap.State == player.StateLoading || snap.State == player.StatePlaying {
 			a.spinAngle += dt * 5.4
 			active = true
 		} else if snap.State == player.StatePaused && snap.BufferedFrac < 0.999 && time.Since(a.lastBufCheck) >= 350*time.Millisecond {
@@ -1612,7 +1738,18 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 
 func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 	if a.view == ViewPlayer {
-		if a.trackMenuOpen && a.trackMenuTab == 0 && a.subMenuMaxScroll > 0 && a.subMenuRect.Contains(x, y) {
+		if a.trackMenuOpen && a.onlineSubOpen && a.onlineSubMaxScr > 0 && a.onlineSubRect.Contains(x, y) {
+			a.onlineSubScrollY -= delta * 46
+			if a.onlineSubScrollY < 0 {
+				a.onlineSubScrollY = 0
+			} else if a.onlineSubScrollY > a.onlineSubMaxScr {
+				a.onlineSubScrollY = a.onlineSubMaxScr
+			}
+			a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+			winui.RequestRedraw()
+			return
+		}
+		if a.trackMenuOpen && a.trackMenuTab == 0 && !a.onlineSubOpen && a.subMenuMaxScroll > 0 && a.subMenuRect.Contains(x, y) {
 			a.subMenuScrollY -= delta * 36
 			if a.subMenuScrollY < 0 {
 				a.subMenuScrollY = 0

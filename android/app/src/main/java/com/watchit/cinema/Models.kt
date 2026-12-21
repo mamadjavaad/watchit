@@ -102,6 +102,7 @@ data class MediaDetail(
     val bannerUrl: String,
     val posterUrl: String,
     val rating: String,
+    val imdbId: String = "",
     val satisfaction: String,
     val year: String,
     val runtime: String,
@@ -143,6 +144,7 @@ data class QualityOptionsResult(
 data class QuickPlayResult(
     val title: String,
     val pageUrl: String,
+    val imdbId: String = "",
     val imageUrl: String,
     val posterUrl: String,
     val isSeries: Boolean,
@@ -208,6 +210,24 @@ data class ExternalSubCue(
     val start: Double,
     val end: Double,
     val text: String,
+)
+
+data class OnlineSubResult(
+    val id: String,
+    val provider: String,
+    val language: String,
+    val langLabel: String,
+    val release: String,
+    val downloadUrl: String,
+    val isZip: Boolean,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val epMatched: Boolean = false,
+)
+
+data class OnlineSubDownload(
+    val name: String,
+    val cues: List<ExternalSubCue>,
 )
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -371,6 +391,7 @@ private fun parseMediaDetail(json: String): MediaDetail {
         bannerUrl = obj.optString("banner_url"),
         posterUrl = obj.optString("poster_url"),
         rating = obj.optString("rating"),
+        imdbId = obj.optString("imdb_id"),
         satisfaction = obj.optString("satisfaction"),
         year = obj.optString("year"),
         runtime = obj.optString("runtime"),
@@ -482,6 +503,7 @@ object WatchItCore {
         QuickPlayResult(
             title = obj.optString("title"),
             pageUrl = obj.optString("page_url"),
+            imdbId = obj.optString("imdb_id"),
             imageUrl = obj.optString("image_url"),
             posterUrl = obj.optString("poster_url"),
             isSeries = obj.optBoolean("is_series"),
@@ -605,5 +627,55 @@ object WatchItCore {
                 text = o.optString("text"),
             )
         }
+    }
+
+    suspend fun searchOnlineSubtitles(
+        imdbId: String,
+        title: String,
+        year: String,
+        epHint: String,
+        isSeries: Boolean,
+    ): List<OnlineSubResult> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(Mobilecore.searchOnlineSubtitlesJSON(imdbId, title, year, epHint, isSeries))
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            OnlineSubResult(
+                id = o.optString("id"),
+                provider = o.optString("provider"),
+                language = o.optString("language"),
+                langLabel = o.optString("lang_label"),
+                release = o.optString("release"),
+                downloadUrl = o.optString("download_url"),
+                isZip = o.optBoolean("is_zip", false),
+                season = o.optInt("season", 0),
+                episode = o.optInt("episode", 0),
+                epMatched = o.optBoolean("ep_matched", false),
+            )
+        }
+    }
+
+    suspend fun downloadOnlineSubtitle(res: OnlineSubResult): OnlineSubDownload = withContext(Dispatchers.IO) {
+        val obj = JSONObject(
+            Mobilecore.downloadOnlineSubtitleJSON(
+                res.downloadUrl,
+                res.release,
+                res.isZip,
+                res.season.toLong(),
+                res.episode.toLong(),
+            )
+        )
+        val arr = obj.optJSONArray("cues")
+        val cues = if (arr == null) emptyList() else List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ExternalSubCue(
+                start = o.optDouble("start", 0.0),
+                end = o.optDouble("end", 0.0),
+                text = o.optString("text"),
+            )
+        }
+        OnlineSubDownload(
+            name = obj.optString("name").ifBlank { res.release },
+            cues = cues,
+        )
     }
 }

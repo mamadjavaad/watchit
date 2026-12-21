@@ -15,6 +15,7 @@ import (
 var (
 	reH1Title        = regexp.MustCompile(`(?is)<h1[^>]*class="[^"]*entry-title[^"]*"[^>]*>(.*?)</h1>`)
 	reIMDbRating     = regexp.MustCompile(`(?is)imdb\.com/title/[^"']*"[^>]*>.*?<strong[^>]*>([^<]+)</strong>`)
+	reIMDbID         = regexp.MustCompile(`(?i)imdb\.com/title/(tt\d+)`)
 	reSatisfaction   = regexp.MustCompile(`(?is)<span[^>]*class="[^"]*feedback-satisfaction[^"]*"[^>]*>([^<]+)</span>`)
 	reGroupTitleP    = regexp.MustCompile(`(?is)<p[^>]*class="[^"]*title[^"]*"[^>]*>(.*?)</p>`)
 	reSpanText       = regexp.MustCompile(`(?is)<span[^>]*class="(?:[^"]*\s)?text(?:\s[^"]*)?"[^>]*>(.*?)</span>`)
@@ -110,6 +111,11 @@ func (c *Client) ParseDetail(pageURL, htmlDoc string) *model.MediaDetail {
 	}
 	if m := reIMDbRating.FindStringSubmatch(intro); len(m) > 1 {
 		detail.Rating = sanitizeRating(cleanText(m[1]))
+	}
+	if m := reIMDbID.FindStringSubmatch(intro); len(m) > 1 {
+		detail.IMDbID = strings.ToLower(m[1])
+	} else if m := reIMDbID.FindStringSubmatch(htmlDoc); len(m) > 1 {
+		detail.IMDbID = strings.ToLower(m[1])
 	}
 	if m := reSatisfaction.FindStringSubmatch(intro); len(m) > 1 {
 		detail.Satisfaction = sanitizeMeta(cleanText(m[1]))

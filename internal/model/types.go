@@ -107,6 +107,7 @@ type MediaDetail struct {
 	BannerURL    string
 	PosterURL    string
 	Rating       string
+	IMDbID       string
 	Satisfaction string
 	Year         string
 	Runtime      string

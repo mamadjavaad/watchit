@@ -112,6 +112,7 @@ import kotlinx.coroutines.launch
 data class ExoPlayerLaunch(
     val title: String,
     val pageUrl: String,
+    val imdbId: String = "",
     val imageUrl: String,
     val posterUrl: String,
     val isSeries: Boolean,
@@ -243,6 +244,13 @@ fun PlayerScreen(
     var subTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var autoPickedPersianSub by remember { mutableStateOf(false) }
+
+    var metaImdbId by remember(launch.imdbId) { mutableStateOf(launch.imdbId) }
+    var showOnlineSubs by remember { mutableStateOf(false) }
+    var onlineSubLoading by remember { mutableStateOf(false) }
+    var onlineSubError by remember { mutableStateOf<String?>(null) }
+    var onlineSubResults by remember { mutableStateOf<List<OnlineSubResult>>(emptyList()) }
+    var onlineSubBusyUrl by remember { mutableStateOf("") }
 
     // Set landscape + immersive bars when player opens, restore on exit
     DisposableEffect(Unit) {
@@ -514,6 +522,11 @@ fun PlayerScreen(
         extSubOffsetMs = 0L
         activeExtSubText = ""
         autoPickedPersianSub = false
+        showOnlineSubs = false
+        onlineSubLoading = false
+        onlineSubError = null
+        onlineSubResults = emptyList()
+        onlineSubBusyUrl = ""
         val startMs = when {
             pendingResumeMs >= 0L -> pendingResumeMs.also { pendingResumeMs = -1L }
             item.url == launch.playlist.getOrNull(launch.playlistIdx)?.url && launch.startPositionSec > 1.0 ->
@@ -555,10 +568,11 @@ fun PlayerScreen(
                         playlistIdx = opt.playlistIdx.coerceIn(0, opt.playlist.lastIndex)
                     }
                 }
-                if (metaImageUrl.isBlank()) {
+                if (metaImageUrl.isBlank() || metaImdbId.isBlank()) {
                     val d = WatchItCore.fetchDetail(launch.pageUrl)
-                    metaImageUrl = d.bannerUrl.ifBlank { d.posterUrl }
-                    metaPosterUrl = d.posterUrl
+                    if (metaImageUrl.isBlank()) metaImageUrl = d.bannerUrl.ifBlank { d.posterUrl }
+                    if (metaPosterUrl.isBlank()) metaPosterUrl = d.posterUrl
+                    if (metaImdbId.isBlank() && d.imdbId.isNotBlank()) metaImdbId = d.imdbId
                 }
             } catch (_: Exception) {
             }
@@ -1130,11 +1144,47 @@ fun PlayerScreen(
 
                     // Subtitle, Audio & Speed Overlay
                     if (showTrackDialog) {
+                        val triggerOnlineSearch: (Boolean) -> Unit = { force ->
+                            showOnlineSubs = true
+                            if (force || (onlineSubResults.isEmpty() && !onlineSubLoading)) {
+                                onlineSubLoading = true
+                                onlineSubError = null
+                                onlineSubResults = emptyList()
+                                val itemNow = currentItem
+                                val epHint = listOf(metaSeasonTitle, itemNow?.label.orEmpty(), itemNow?.url.orEmpty())
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                                scope.launch {
+                                    try {
+                                        val res = WatchItCore.searchOnlineSubtitles(
+                                            imdbId = metaImdbId,
+                                            title = launch.title,
+                                            year = "",
+                                            epHint = epHint,
+                                            isSeries = launch.isSeries,
+                                        )
+                                        onlineSubLoading = false
+                                        if (res.isEmpty()) {
+                                            onlineSubError = "زیرنویسی برای این عنوان پیدا نشد"
+                                        } else {
+                                            onlineSubResults = res
+                                        }
+                                    } catch (e: Exception) {
+                                        onlineSubLoading = false
+                                        onlineSubError = e.message ?: "خطا در جستجوی زیرنویس آنلاین"
+                                    }
+                                }
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color(0x88000000))
-                                .clickable { showTrackDialog = false },
+                                .clickable {
+                                    showTrackDialog = false
+                                    showOnlineSubs = false
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Surface(
@@ -1142,11 +1192,201 @@ fun PlayerScreen(
                                 color = ColDrawer,
                                 border = BorderStroke(1.dp, ColBorderHi),
                                 modifier = Modifier
-                                    .width(332.dp)
-                                    .heightIn(max = 368.dp)
+                                    .width(344.dp)
+                                    .heightIn(max = 382.dp)
                                     .clickable(enabled = false) {},
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
+                                    if (showOnlineSubs) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(28.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0x16FFFFFF))
+                                                    .border(1.dp, ColBorder, RoundedCornerShape(14.dp))
+                                                    .clickable { showOnlineSubs = false }
+                                                    .padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "بازگشت",
+                                                    color = ColText,
+                                                    fontFamily = VazirmatnFontFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp,
+                                                )
+                                            }
+                                            Text(
+                                                text = "زیرنویس آنلاین (Subf2m + OpenSub)",
+                                                color = ColText,
+                                                fontFamily = VazirmatnFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(ColBorder),
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+
+                                        when {
+                                            onlineSubLoading -> {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(180.dp),
+                                                    verticalArrangement = Arrangement.Center,
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                ) {
+                                                    WatchItSpinner(color = preset.hover, size = 30.dp, strokeWidth = 3.dp)
+                                                    Spacer(Modifier.height(12.dp))
+                                                    Text(
+                                                        text = "در حال جستجوی زیرنویس فارسی و انگلیسی...",
+                                                        color = ColTextMuted,
+                                                        fontFamily = VazirmatnFontFamily,
+                                                        fontSize = 12.sp,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                }
+                                            }
+
+                                            onlineSubError != null || onlineSubResults.isEmpty() -> {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(180.dp),
+                                                    verticalArrangement = Arrangement.Center,
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                ) {
+                                                    Text(
+                                                        text = onlineSubError ?: "زیرنویسی برای این عنوان پیدا نشد",
+                                                        color = ColTextMuted,
+                                                        fontFamily = VazirmatnFontFamily,
+                                                        fontSize = 12.sp,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                    Spacer(Modifier.height(12.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .height(32.dp)
+                                                            .clip(RoundedCornerShape(16.dp))
+                                                            .background(presetBrush(preset))
+                                                            .clickable { triggerOnlineSearch(true) }
+                                                            .padding(horizontal = 18.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = "تلاش مجدد",
+                                                            color = preset.onAccent,
+                                                            fontFamily = VazirmatnFontFamily,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.5.sp,
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            else -> {
+                                                LazyColumn(
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    itemsIndexed(onlineSubResults) { _, res ->
+                                                        val isBusy = onlineSubBusyUrl == res.downloadUrl
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(if (isBusy) preset.accent.copy(alpha = 0.24f) else Color(0x0EFFFFFF))
+                                                                .border(
+                                                                    1.dp,
+                                                                    if (isBusy) preset.hover else ColBorder,
+                                                                    RoundedCornerShape(10.dp),
+                                                                )
+                                                                .clickable(enabled = onlineSubBusyUrl.isEmpty()) {
+                                                                    onlineSubBusyUrl = res.downloadUrl
+                                                                    scope.launch {
+                                                                        try {
+                                                                            val dl = WatchItCore.downloadOnlineSubtitle(res)
+                                                                            delayJob?.cancel()
+                                                                            delayedCueText = ""
+                                                                            extSubCues = dl.cues
+                                                                            extSubName = dl.name
+                                                                            extSubActive = true
+                                                                            extSubOffsetMs = 0L
+                                                                            trackSelector.setParameters(
+                                                                                trackSelector.buildUponParameters()
+                                                                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                                                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                                                            )
+                                                                            onlineSubBusyUrl = ""
+                                                                            showOnlineSubs = false
+                                                                            showTrackDialog = false
+                                                                            onToast("زیرنویس آنلاین فعال شد: ${dl.name}")
+                                                                        } catch (e: Exception) {
+                                                                            onlineSubBusyUrl = ""
+                                                                            onToast(e.message ?: "خطا در دانلود زیرنویس")
+                                                                        }
+                                                                    }
+                                                                }
+                                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        ) {
+                                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .clip(RoundedCornerShape(8.dp))
+                                                                        .background(
+                                                                            if (res.language == "fa") preset.accent.copy(alpha = 0.26f)
+                                                                            else Color(0x20FFFFFF),
+                                                                        )
+                                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                                ) {
+                                                                    Text(
+                                                                        text = res.langLabel,
+                                                                        color = if (res.language == "fa") ColText else ColTextMuted,
+                                                                        fontFamily = VazirmatnFontFamily,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        fontSize = 10.sp,
+                                                                    )
+                                                                }
+                                                                Spacer(Modifier.height(2.dp))
+                                                                Text(
+                                                                    text = if (res.provider == "OpenSubtitles") "OpenSub" else res.provider,
+                                                                    color = ColTextDim,
+                                                                    fontSize = 9.5.sp,
+                                                                )
+                                                            }
+                                                            if (isBusy) {
+                                                                WatchItSpinner(color = preset.hover, size = 16.dp, strokeWidth = 2.dp)
+                                                            }
+                                                            Text(
+                                                                text = if (isBusy) "در حال دانلود..." else res.release,
+                                                                color = ColText,
+                                                                fontFamily = VazirmatnFontFamily,
+                                                                fontSize = 11.sp,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textAlign = TextAlign.End,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
                                     // Pinned 2-tab bar (matching Desktop player popover)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1274,26 +1514,48 @@ fun PlayerScreen(
                                                 )
                                             }
                                             item {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(34.dp)
-                                                        .clip(RoundedCornerShape(17.dp))
-                                                        .background(Color(0x18FFFFFF))
-                                                        .border(1.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(17.dp))
-                                                        .clickable {
-                                                            showTrackDialog = false
-                                                            subPickerLauncher.launch(arrayOf("*/*"))
-                                                        },
-                                                    contentAlignment = Alignment.Center,
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 ) {
-                                                    Text(
-                                                        text = "افزودن فایل زیرنویس (.srt)",
-                                                        color = ColText,
-                                                        fontFamily = VazirmatnFontFamily,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 12.sp,
-                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(34.dp)
+                                                            .clip(RoundedCornerShape(17.dp))
+                                                            .background(Color(0x18FFFFFF))
+                                                            .border(1.dp, ColBorderHi, RoundedCornerShape(17.dp))
+                                                            .clickable {
+                                                                showTrackDialog = false
+                                                                subPickerLauncher.launch(arrayOf("*/*"))
+                                                            },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = "فایل (.srt)",
+                                                            color = ColText,
+                                                            fontFamily = VazirmatnFontFamily,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.5.sp,
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(34.dp)
+                                                            .clip(RoundedCornerShape(17.dp))
+                                                            .background(presetBrush(preset))
+                                                            .clickable { triggerOnlineSearch(false) },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = "جستجوی آنلاین",
+                                                            color = preset.onAccent,
+                                                            fontFamily = VazirmatnFontFamily,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.5.sp,
+                                                        )
+                                                    }
                                                 }
                                             }
 
@@ -1529,6 +1791,7 @@ fun PlayerScreen(
                                                 }
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }

@@ -326,6 +326,7 @@ func (a *App) renderPlayer() {
 		a.qualityMenuOpen = false
 		a.trackMenuOpen = !a.trackMenuOpen
 		a.subMenuScrollY = 0
+		a.onlineSubOpen = false
 	})
 
 	qualCol := white
@@ -603,11 +604,22 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	}
 
 	var popH float32
-	if a.trackMenuTab == 1 {
+	if a.onlineSubOpen {
+		popH = 382
+		if popH > bottomY-20 {
+			popH = bottomY - 20
+		}
+		if popH < 240 {
+			popH = 240
+		}
+		a.subMenuMaxScroll = 0
+	} else if a.trackMenuTab == 1 {
 		popH = tabBarH + 286
 		a.subMenuMaxScroll = 0
+		a.onlineSubMaxScr = 0
 	} else {
 		popH = fixedChrome + subViewH
+		a.onlineSubMaxScr = 0
 	}
 	popX := rightEdgeX - popW
 	if popX+popW > float32(a.width)-16 {
@@ -626,6 +638,11 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	winui.StrokeRoundedRect(popR, 14, 1.0, ColBorderHi)
 	a.registerHit("pl:pop", popR, false, func(_, _ float32) {})
 
+	if a.onlineSubOpen {
+		a.renderOnlineSubPopover(popR, accent)
+		return
+	}
+
 	// Compact 2-Tab Switcher
 	tabW := (popW - 28) * 0.5
 	tabTrackR := winui.Rect{X: popX + 14 + tabW + 4, Y: popY + 12, W: tabW - 2, H: 28}
@@ -635,10 +652,12 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 	a.registerHit("pl:pop:tab0", tabTrackR, true, func(_, _ float32) {
 		a.trackMenuTab = 0
 		a.subMenuScrollY = 0
+		a.onlineSubOpen = false
 	})
 	a.registerHit("pl:pop:tab1", tabSubR, true, func(_, _ float32) {
 		a.trackMenuTab = 1
 		a.subMenuScrollY = 0
+		a.onlineSubOpen = false
 	})
 
 	y := popY + tabBarH + 10
@@ -911,9 +930,15 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 		y += subViewH
 	}
 
-	// External .srt / .vtt file picker button
-	loadSubR := winui.Rect{X: popX + 14, Y: y + 2, W: popW - 28, H: 30}
-	a.drawPillButton(loadSubR, "افزودن فایل زیرنویس (.srt)", -1, 11.5, a.getHover("pl:pop:sub:load"), false, accent)
+	// Online Search + Local .srt/.vtt file picker buttons
+	halfBtnW := (popW - 28 - 8) * 0.5
+	loadSubR := winui.Rect{X: popX + 14, Y: y + 2, W: halfBtnW, H: 30}
+	onlineBtnR := winui.Rect{X: loadSubR.X + halfBtnW + 8, Y: y + 2, W: halfBtnW, H: 30}
+	a.drawPillButton(onlineBtnR, "جستجوی آنلاین", winui.IconSearch, 11.5, a.getHover("pl:pop:sub:online"), true, accent)
+	a.drawPillButton(loadSubR, "فایل (.srt)", -1, 11.5, a.getHover("pl:pop:sub:load"), false, accent)
+	a.registerHit("pl:pop:sub:online", onlineBtnR, true, func(_, _ float32) {
+		a.openOnlineSubtitleSearch(false)
+	})
 	a.registerHit("pl:pop:sub:load", loadSubR, true, func(_, _ float32) {
 		a.trackMenuOpen = false
 		a.pickAndLoadExternalSubtitle()
@@ -976,6 +1001,164 @@ func (a *App) renderTrackPopover(rightEdgeX, bottomY float32, snap player.Snapsh
 		a.registerHit(fmt.Sprintf("pl:pop:spd:%d", i), sr, true, func(_, _ float32) {
 			a.player.SetSpeed(spd)
 		})
+	}
+}
+
+func (a *App) renderOnlineSubPopover(popR winui.Rect, accent winui.Color) {
+	popX, popY, popW, popH := popR.X, popR.Y, popR.W, popR.H
+
+	// Header: Back pill (left) + Title (right)
+	backR := winui.Rect{X: popX + 12, Y: popY + 12, W: 76, H: 28}
+	a.drawPillButton(backR, "بازگشت", winui.IconBack, 11, a.getHover("pl:osub:back"), false, accent)
+	a.registerHit("pl:osub:back", backR, true, func(_, _ float32) {
+		a.onlineSubOpen = false
+	})
+	hdrText := "زیرنویس آنلاین (Subf2m + OpenSub)"
+	winui.DrawText(hdrText, winui.Rect{X: backR.X + backR.W + 8, Y: popY + 12, W: popW - backR.W - 32, H: 28}, 11.5, 700, ColText, alignRightEdge(hdrText), winui.VAlignCenter, false, true)
+
+	sepY := popY + 48
+	winui.FillRect(winui.Rect{X: popX + 14, Y: sepY, W: popW - 28, H: 1}, ColBorder)
+
+	a.dataMu.Lock()
+	loading := a.onlineSubLoading
+	errMsg := a.onlineSubErr
+	results := a.onlineSubResults
+	busyURL := a.onlineSubBusyURL
+	a.dataMu.Unlock()
+
+	contentY := sepY + 10
+	contentH := popY + popH - contentY - 12
+
+	if loading {
+		a.onlineSubMaxScr = 0
+		a.onlineSubRect = winui.Rect{}
+		cx := popX + popW*0.5
+		cy := contentY + contentH*0.5 - 12
+		winui.DrawSpinner(cx, cy, 16, 2.8, a.spinAngle, accent)
+		msg := "در حال جستجوی زیرنویس فارسی و انگلیسی..."
+		winui.DrawText(msg, winui.Rect{X: popX + 16, Y: cy + 24, W: popW - 32, H: 24}, 12, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, false, true)
+		return
+	}
+
+	if errMsg != "" || len(results) == 0 {
+		a.onlineSubMaxScr = 0
+		a.onlineSubRect = winui.Rect{}
+		msg := errMsg
+		if msg == "" {
+			msg = "زیرنویسی برای این عنوان پیدا نشد"
+		}
+		winui.DrawText(msg, winui.Rect{X: popX + 16, Y: contentY + contentH*0.5 - 32, W: popW - 32, H: 28}, 12, 500, ColTextMuted, winui.AlignCenter, winui.VAlignCenter, true, true)
+		retryR := winui.Rect{X: popX + (popW-120)*0.5, Y: contentY + contentH*0.5 + 8, W: 120, H: 32}
+		a.drawPillButton(retryR, "تلاش مجدد", winui.IconRefresh, 11.5, a.getHover("pl:osub:retry"), true, accent)
+		a.registerHit("pl:osub:retry", retryR, true, func(_, _ float32) {
+			a.openOnlineSubtitleSearch(true)
+		})
+		return
+	}
+
+	const itemH = float32(46)
+	const itemStep = float32(52)
+	totalH := float32(len(results)) * itemStep
+	listClip := winui.Rect{X: popX + 8, Y: contentY, W: popW - 16, H: contentH}
+	a.onlineSubRect = listClip
+	maxScr := totalH - contentH
+	if maxScr < 0 {
+		maxScr = 0
+	}
+	a.onlineSubMaxScr = maxScr
+	if a.onlineSubScrollY < 0 {
+		a.onlineSubScrollY = 0
+	} else if a.onlineSubScrollY > maxScr {
+		a.onlineSubScrollY = maxScr
+	}
+
+	sbPad := float32(0)
+	if maxScr > 0 {
+		sbPad = 7
+	}
+	rowW := popW - 22 - sbPad
+
+	winui.PushRectClip(listClip)
+	ry := contentY - a.onlineSubScrollY
+	for i, res := range results {
+		rowR := winui.Rect{X: popX + 11, Y: ry, W: rowW, H: itemH}
+		if ry+itemH >= listClip.Y-4 && ry <= listClip.Y+listClip.H+4 {
+			rowID := fmt.Sprintf("pl:osub:r:%d", i)
+			hov := a.getHover(rowID)
+			isBusy := busyURL == res.DownloadURL
+			bg := lerpColor(winui.RGBA(255, 255, 255, 0.045), winui.RGBA(255, 255, 255, 0.11), hov)
+			if isBusy {
+				bg = accent.WithAlpha(0.22)
+			}
+			winui.FillRoundedRect(rowR, 10, bg)
+			border := ColBorder
+			if res.Language == "fa" && hov > 0.05 {
+				border = accent.WithAlpha(0.55)
+			} else if isBusy {
+				border = accent.WithAlpha(0.85)
+			}
+			winui.StrokeRoundedRect(rowR, 10, 1.0, border)
+
+			// Language badge on left
+			badgeBg := winui.RGBA(255, 255, 255, 0.12)
+			badgeFg := ColTextMuted
+			if res.Language == "fa" {
+				badgeBg = accent.WithAlpha(0.24)
+				badgeFg = ColText
+			}
+			badgeR := winui.Rect{X: rowR.X + 8, Y: rowR.Y + 6, W: 52, H: 18}
+			winui.FillRoundedRect(badgeR, 9, badgeBg)
+			winui.DrawText(res.LangLabel, badgeR, 10, 700, badgeFg, winui.AlignCenter, winui.VAlignCenter, false, true)
+
+			// Provider label bottom-left
+			provShort := res.Provider
+			if provShort == "OpenSubtitles" {
+				provShort = "OpenSub"
+			}
+			winui.DrawText(provShort, winui.Rect{X: rowR.X + 8, Y: rowR.Y + 25, W: 58, H: 16}, 9.5, 500, ColTextDim, winui.AlignLeading, winui.VAlignCenter, false, false)
+
+			// Release title on right
+			relText := res.Release
+			if isBusy {
+				relText = "در حال دانلود و فعال‌سازی..."
+				winui.DrawSpinner(rowR.X+rowW-18, rowR.Y+itemH*0.5, 7, 1.8, a.spinAngle, accent)
+			}
+			textW := rowW - 76
+			if isBusy {
+				textW -= 24
+			}
+			winui.DrawText(relText, winui.Rect{X: rowR.X + 68, Y: rowR.Y + 6, W: textW, H: itemH - 12}, 11, 500, ColText, alignRightEdge(relText), winui.VAlignCenter, false, true)
+
+			top := rowR.Y
+			if top < listClip.Y {
+				top = listClip.Y
+			}
+			bot := rowR.Y + rowR.H
+			if bot > listClip.Y+listClip.H {
+				bot = listClip.Y + listClip.H
+			}
+			if bot > top {
+				rCopy := res
+				a.registerHit(rowID, winui.Rect{X: rowR.X, Y: top, W: rowR.W, H: bot - top}, true, func(_, _ float32) {
+					a.applyOnlineSubtitle(rCopy)
+				})
+			}
+		}
+		ry += itemStep
+	}
+	winui.PopRectClip()
+
+	if maxScr > 0 {
+		trackX := popX + popW - 11
+		trackH := contentH - 4
+		trackY := contentY + 2
+		winui.FillRoundedRect(winui.Rect{X: trackX, Y: trackY, W: 3, H: trackH}, 1.5, winui.RGBA(255, 255, 255, 0.08))
+		thumbH := trackH * (contentH / totalH)
+		if thumbH < 24 {
+			thumbH = 24
+		}
+		thumbY := trackY + (trackH-thumbH)*(a.onlineSubScrollY/maxScr)
+		winui.FillRoundedRect(winui.Rect{X: trackX, Y: thumbY, W: 3, H: thumbH}, 1.5, accent.WithAlpha(0.75))
 	}
 }
 

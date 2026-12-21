@@ -634,6 +634,15 @@ func (p *Player) LoadExternalSubtitle(path string) (string, error) {
 	}
 
 	name := filepath.Base(path)
+	return name, p.SetExternalSubtitleCues(name, cues)
+}
+
+// SetExternalSubtitleCues immediately activates pre-parsed external or online subtitle cues
+// with zero FFmpeg restart.
+func (p *Player) SetExternalSubtitleCues(name string, cues []SubtitleCue) error {
+	if len(cues) == 0 {
+		return fmt.Errorf("متن زیرنویس معتبری در فایل یافت نشد")
+	}
 	p.subMu.Lock()
 	p.extSubName = name
 	p.extSubActive = true
@@ -655,7 +664,7 @@ func (p *Player) LoadExternalSubtitle(path string) (string, error) {
 	} else {
 		p.notifyState()
 	}
-	return name, nil
+	return nil
 }
 
 // SelectExternalSubtitle re-activates the previously loaded external subtitle file.

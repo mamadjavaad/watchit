@@ -103,6 +103,7 @@ type mobileDetail struct {
 	BannerURL    string            `json:"banner_url"`
 	PosterURL    string            `json:"poster_url"`
 	Rating       string            `json:"rating"`
+	IMDbID       string            `json:"imdb_id,omitempty"`
 	Satisfaction string            `json:"satisfaction"`
 	Year         string            `json:"year"`
 	Runtime      string            `json:"runtime"`
@@ -133,6 +134,7 @@ type qualityOptionsResponse struct {
 type quickPlayResponse struct {
 	Title       string                `json:"title"`
 	PageURL     string                `json:"page_url"`
+	IMDbID      string                `json:"imdb_id,omitempty"`
 	ImageURL    string                `json:"image_url"`
 	PosterURL   string                `json:"poster_url"`
 	IsSeries    bool                  `json:"is_series"`
@@ -181,6 +183,7 @@ func buildMobileDetail(d *model.MediaDetail) mobileDetail {
 		BannerURL:    d.BannerURL,
 		PosterURL:    d.PosterURL,
 		Rating:       d.Rating,
+		IMDbID:       d.IMDbID,
 		Satisfaction: d.Satisfaction,
 		Year:         d.Year,
 		Runtime:      d.Runtime,
@@ -479,6 +482,7 @@ func QuickPlayJSON(pageURL string) (string, error) {
 	raw, err := json.Marshal(quickPlayResponse{
 		Title:       d.Title,
 		PageURL:     d.URL,
+		IMDbID:      d.IMDbID,
 		ImageURL:    img,
 		PosterURL:   d.PosterURL,
 		IsSeries:    d.IsSeries,
@@ -694,4 +698,50 @@ func ParseSubtitleJSON(raw []byte) (string, error) {
 	}
 	out, err := json.Marshal(cues)
 	return string(out), err
+}
+
+// SearchOnlineSubtitlesJSON queries OpenSubtitles v3 and Subf2m in parallel (zero API keys)
+// and returns sorted OnlineResult entries (Persian first, then English) as JSON.
+func SearchOnlineSubtitlesJSON(imdbID, title, year, epHint string, isSeries bool) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	results, err := subtitle.SearchOnline(ctx, subtitle.SearchQuery{
+		IMDbID:   imdbID,
+		Title:    title,
+		Year:     year,
+		IsSeries: isSeries,
+		EpHint:   epHint,
+	})
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(results)
+	return string(raw), err
+}
+
+type onlineSubDownloadResponse struct {
+	Name string         `json:"name"`
+	Cues []subtitle.Cue `json:"cues"`
+}
+
+// DownloadOnlineSubtitleJSON downloads a subtitle (direct .srt/.vtt or .zip archive),
+// extracts and decodes UTF-8/UTF-16/Windows-1256 Persian text, and returns name + cues as JSON.
+func DownloadOnlineSubtitleJSON(downloadURL, release string, isZip bool, season, episode int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cues, name, err := subtitle.DownloadAndParse(ctx, subtitle.OnlineResult{
+		DownloadURL: downloadURL,
+		Release:     release,
+		IsZip:       isZip,
+		Season:      season,
+		Episode:     episode,
+	})
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(onlineSubDownloadResponse{
+		Name: name,
+		Cues: cues,
+	})
+	return string(raw), err
 }

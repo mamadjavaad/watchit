@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                         val resolved = ExoPlayerLaunch(
                             title = qp.title.ifBlank { fallbackTitle },
                             pageUrl = qp.pageUrl.ifBlank { pageUrl },
+                            imdbId = qp.imdbId,
                             imageUrl = qp.imageUrl,
                             posterUrl = qp.posterUrl,
                             isSeries = qp.isSeries,
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity() {
                 val launch = ExoPlayerLaunch(
                     title = title,
                     pageUrl = det?.url.orEmpty(),
+                    imdbId = det?.imdbId.orEmpty(),
                     imageUrl = det?.bannerUrl?.ifBlank { det.posterUrl }.orEmpty(),
                     posterUrl = det?.posterUrl.orEmpty(),
                     isSeries = det?.isSeries ?: seasonTitle.isNotBlank(),
