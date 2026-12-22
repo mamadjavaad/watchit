@@ -13,7 +13,7 @@ import (
 
 // CurrentVersion is the compiled application version.
 // CI overrides this via -ldflags "-X watchit/internal/updater.CurrentVersion=<tag>".
-var CurrentVersion = "v0.0.3-alpha"
+var CurrentVersion = "v0.0.5-alpha"
 
 const (
 	RepoOwner     = "mamadjavaad"
