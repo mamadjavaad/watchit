@@ -6,12 +6,12 @@ on:
       release_tag:
         description: "Git tag for the release"
         required: true
-        default: "v0.0.6-alpha"
+        default: "v0.0.7-alpha"
         type: string
       release_title:
         description: "Release title (leave blank to use 'WatchIt Cinema <tag>')"
         required: false
-        default: "WatchIt Cinema v0.0.6 Alpha"
+        default: "WatchIt Cinema v0.0.7 Alpha"
         type: string
       run_id:
         description: "Workflow run ID to pull artifacts from (leave blank for latest successful Build WatchIt run)"

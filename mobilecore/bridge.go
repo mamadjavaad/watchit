@@ -666,7 +666,7 @@ func GetStreamBufferedFraction(token string) float64 {
 	return pr.BufferedFraction()
 }
 
-// GetAppVersion returns the compiled WatchIt Cinema version tag (e.g. "v0.0.6-alpha").
+// GetAppVersion returns the compiled WatchIt Cinema version tag (e.g. "v0.0.7-alpha").
 func GetAppVersion() string {
 	return updater.CurrentVersion
 }
