@@ -601,7 +601,7 @@ func CollectQualityOptions(d *MediaDetail, folderItems map[string][]DownloadItem
 		o.Label = lbl
 	}
 
-	// Disambiguate colliding labels with Encoder or GroupTitle
+	// Disambiguate colliding labels with Encoder, Size, or GroupTitle
 	labelCounts := make(map[string]int, len(dedup))
 	for _, o := range dedup {
 		labelCounts[o.Label]++
@@ -609,7 +609,7 @@ func CollectQualityOptions(d *MediaDetail, folderItems map[string][]DownloadItem
 	for i := range dedup {
 		o := &dedup[i]
 		if labelCounts[o.Label] > 1 {
-			extra := firstNonEmpty(o.Item.Encoder, o.GroupTitle)
+			extra := firstNonEmpty(o.Item.Encoder, o.Item.Size, o.GroupTitle)
 			if extra != "" && !strings.Contains(o.Label, extra) {
 				o.Label += " (" + extra + ")"
 			}

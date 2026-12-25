@@ -609,8 +609,12 @@ func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.Downloa
 			winui.DrawText(qText, winui.Rect{X: cx + 20, Y: cy + 16, W: cardW - 40, H: 24}, 16, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
 
 			sub := "پخش مستقیم کیفیت اصلی"
-			if hasMeta(item.Encoder) {
+			if hasMeta(item.Encoder) && hasMeta(item.Size) {
+				sub = "انکودر: " + item.Encoder + "  ·  " + item.Size
+			} else if hasMeta(item.Encoder) {
 				sub = "انکودر: " + item.Encoder
+			} else if hasMeta(item.Size) {
+				sub = "حجم: " + item.Size
 			}
 			winui.DrawText(sub, winui.Rect{X: cx + 20, Y: cy + 44, W: cardW - 40, H: 20}, 12.5, 400, ColTextMuted, alignRightEdge(sub), winui.VAlignCenter, false, true)
 

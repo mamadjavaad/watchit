@@ -220,6 +220,158 @@ func TestParseMovieAndSeriesDetails(t *testing.T) {
 	}
 }
 
+func TestParseFDLMovieAndSeriesDownloads(t *testing.T) {
+	c := NewClient()
+
+	// 1. Modern .fdl Movie (tabbed HTML + audio-only .mka tab filtered out)
+	fdlMovieHTML := `<section id="post-intro"><h1 class="entry-title">Wildwood 2026</h1></section>
+	<section id="downloads">
+		<div class="fdl">
+			<div class="fdl-top">
+				<div class="fdl-tabs" role="tablist">
+					<button type="button" role="tab" class="fdl-tab" id="fdl-t-dub" data-type="dub" aria-controls="fdl-p-dub">دوبله فارسی</button>
+					<button type="button" role="tab" class="fdl-tab" id="fdl-t-sub" data-type="sub" aria-controls="fdl-p-sub">زیرنویس چسبیده</button>
+					<button type="button" role="tab" class="fdl-tab" id="fdl-t-more" data-type="more" aria-controls="fdl-p-more">صوت دوبله</button>
+				</div>
+			</div>
+			<div class="fdl-list" role="tabpanel" id="fdl-p-dub" aria-labelledby="fdl-t-dub">
+				<section class="fdl-q">
+					<h3 class="fdl-qname"><span class="fdl-ltr">4K</span></h3>
+					<div>
+						<div class="fdl-row">
+							<div><div class="fdl-spec"><span class="fdl-ltr">WEB-DL · x265 · 10bit</span></div></div>
+							<div class="fdl-size">۴٫۸ گیگابایت</div>
+							<div class="fdl-acts">
+								<a class="fdl-btn fdl-main" href="https://cdn.example.top/Wildwood.2160p.mkv?v=123" download>دانلود</a>
+								<a class="fdl-btn fdl-line require-login" href="https://www.myf2mi.top/89427/?playit=f1">پخش آنلاین</a>
+							</div>
+						</div>
+					</div>
+				</section>
+			</div>
+			<div class="fdl-list" role="tabpanel" id="fdl-p-sub" aria-labelledby="fdl-t-sub">
+				<section class="fdl-q">
+					<h3 class="fdl-qname"><span class="fdl-ltr">1080p</span></h3>
+					<div>
+						<div class="fdl-row">
+							<div><div class="fdl-spec"><span class="fdl-ltr">WEB-DL · x264</span></div></div>
+							<div class="fdl-size">۲٫۴ گیگابایت</div>
+							<div class="fdl-acts">
+								<a class="fdl-btn fdl-main" href="https://cdn.example.top/Wildwood.1080p.Sub.mkv?v=456" download>دانلود</a>
+							</div>
+						</div>
+					</div>
+				</section>
+			</div>
+			<div class="fdl-list" role="tabpanel" id="fdl-p-more" aria-labelledby="fdl-t-more">
+				<section class="fdl-q">
+					<h3 class="fdl-qname fdl-word">فقط صدا</h3>
+					<div>
+						<div class="fdl-row">
+							<div><div class="fdl-spec">دوبله سورن</div></div>
+							<div class="fdl-size">۲۹۷ مگابایت</div>
+							<div class="fdl-acts">
+								<a class="fdl-btn fdl-main" href="https://cdn.example.top/Wildwood.Audio.mka?v=789" download>دانلود</a>
+							</div>
+						</div>
+					</div>
+				</section>
+			</div>
+		</div>
+	</section>`
+
+	mv := c.ParseDetail("https://www.myf2mi.top/89427/wildwood-2026/", fdlMovieHTML)
+	if mv.IsSeries {
+		t.Fatalf("expected movie, got series")
+	}
+	if len(mv.MovieGroups) != 2 {
+		t.Fatalf("expected 2 playable movie groups (dub + sub, excluding .mka), got %d: %+v", len(mv.MovieGroups), mv.MovieGroups)
+	}
+	if mv.MovieGroups[0].Kind != "dubbed" || mv.MovieGroups[0].Title != "دوبله فارسی" || len(mv.MovieGroups[0].Items) != 1 {
+		t.Fatalf("unexpected dub group: %+v", mv.MovieGroups[0])
+	}
+	if mv.MovieGroups[0].Items[0].Quality != "4K WEB-DL x265 10bit" || mv.MovieGroups[0].Items[0].Size != "۴٫۸ گیگابایت" {
+		t.Fatalf("unexpected dub item: %+v", mv.MovieGroups[0].Items[0])
+	}
+	if mv.MovieGroups[1].Kind != "hardsub" || mv.MovieGroups[1].Items[0].URL != "https://cdn.example.top/Wildwood.1080p.Sub.mkv?v=456" {
+		t.Fatalf("unexpected sub group: %+v", mv.MovieGroups[1])
+	}
+
+	// 2. Modern .fdl Multi-Season Series (Community style: note=[], none type)
+	fdlMultiSeasonHTML := `<section id="post-intro"><h1 class="entry-title">Community 2009</h1></section>
+	<section id="downloads">
+		<div class="fdl">
+			<div class="fdl-seasons">
+				<button type="button" class="fdl-season" data-season="0">فصل ۱</button>
+				<button type="button" class="fdl-season" data-season="1">فصل ۲</button>
+			</div>
+			<div class="fdl-tabs">
+				<button type="button" role="tab" class="fdl-tab" data-type="none">بدون زیرنویس</button>
+			</div>
+			<script type="application/json">{"base":{"1":"https://cdn.example.top/xG3m/"},"seasons":[
+				{"types":{"none":[
+					{"q":"360p","spec":"x264","eps":[[1,1,0,80,24,1,"Serial/Community/S01/Community.S01E01.480p.mkv",101],[2,3,0,150,42,1,"Serial/Community/S01/Community.S01E02-03.480p.mkv",102]]},
+					{"q":"720p","spec":"WEB-DL x265","eps":[[1,1,0,151,25,1,"Serial/Community/S01/Community.S01E01.720p.mp4",103]]}
+				]},"note":[]},
+				{"types":{"none":[
+					{"q":"480p","spec":"x264","eps":[[0,0,"قسمت ویژه",220,30,1,"Serial/Community/S02/Special.mkv",201]]}
+				]},"note":[]}
+			]}</script>
+		</div>
+	</section>`
+
+	cm := c.ParseDetail("https://www.myf2mi.top/series/community/", fdlMultiSeasonHTML)
+	if !cm.IsSeries || len(cm.Seasons) != 2 {
+		t.Fatalf("expected 2 seasons for community, got isSeries=%v seasons=%d", cm.IsSeries, len(cm.Seasons))
+	}
+	if cm.Seasons[0].Title != "فصل ۱" || !cm.Seasons[0].Expanded || len(cm.Seasons[0].Groups) != 1 {
+		t.Fatalf("unexpected season 0: %+v", cm.Seasons[0])
+	}
+	if cm.Seasons[0].Groups[0].Kind != "original" || len(cm.Seasons[0].Groups[0].Items) != 3 {
+		t.Fatalf("unexpected season 0 group: %+v", cm.Seasons[0].Groups[0])
+	}
+	if cm.Seasons[0].Groups[0].Items[0].Label != "قسمت 01" || cm.Seasons[0].Groups[0].Items[0].URL != "https://cdn.example.top/xG3m/Serial/Community/S01/Community.S01E01.480p.mkv" {
+		t.Fatalf("unexpected ep 1: %+v", cm.Seasons[0].Groups[0].Items[0])
+	}
+	if cm.Seasons[0].Groups[0].Items[1].Label != "قسمت 02 و 03" {
+		t.Fatalf("expected double episode label, got: %+v", cm.Seasons[0].Groups[0].Items[1])
+	}
+	if cm.Seasons[1].Title != "فصل ۲" || cm.Seasons[1].Groups[0].Items[0].Label != "قسمت ویژه" {
+		t.Fatalf("unexpected season 1 custom label: %+v", cm.Seasons[1])
+	}
+
+	// 3. Modern .fdl Single-Season Series (Watchmen style: no .fdl-seasons, dub+sub, note map)
+	fdlSingleSeasonHTML := `<section id="post-intro"><h1 class="entry-title">Watchmen 2019</h1></section>
+	<section id="downloads">
+		<div class="fdl">
+			<div class="fdl-tabs">
+				<button type="button" role="tab" class="fdl-tab" data-type="dub">دوبله فارسی</button>
+				<button type="button" role="tab" class="fdl-tab" data-type="sub">زیرنویس چسبیده</button>
+			</div>
+			<script type="application/json">{"base":{"4":"https://cdn.example.top/yA3f/"},"seasons":[
+				{"types":{
+					"dub":[{"q":"1080p","spec":"x264","eps":[[1,1,0,1148,61,4,"Series/Watchmen/Watchmen.S01E01.1080p.Dub.mkv",301]]}],
+					"sub":[{"q":"1080p","spec":"x264","eps":[[1,1,0,1093,62,4,"Series/Watchmen/Watchmen.S01E01.1080p.Sub.mkv",302]]}]
+				},"note":{"dub":["به اتمام رسیده",""],"sub":["به اتمام رسیده",""]}}
+			]}</script>
+		</div>
+	</section>`
+
+	wm := c.ParseDetail("https://www.myf2mi.top/series/watchmen/", fdlSingleSeasonHTML)
+	if !wm.IsSeries || len(wm.Seasons) != 1 {
+		t.Fatalf("expected 1 season for watchmen, got %+v", wm.Seasons)
+	}
+	if wm.Seasons[0].Title != "فصل 1" || wm.Seasons[0].Badge != "به اتمام رسیده" || len(wm.Seasons[0].Groups) != 2 {
+		t.Fatalf("unexpected watchmen season: %+v", wm.Seasons[0])
+	}
+	if wm.Seasons[0].Groups[0].Kind != "dubbed" || wm.Seasons[0].Groups[0].Items[0].Size != "1.1 GB" {
+		t.Fatalf("unexpected watchmen dub group: %+v", wm.Seasons[0].Groups[0])
+	}
+	if wm.Seasons[0].Groups[1].Kind != "hardsub" || wm.Seasons[0].Groups[1].Items[0].URL != "https://cdn.example.top/yA3f/Series/Watchmen/Watchmen.S01E01.1080p.Sub.mkv" {
+		t.Fatalf("unexpected watchmen sub group: %+v", wm.Seasons[0].Groups[1])
+	}
+}
+
 func TestLiveSiteSmoke(t *testing.T) {
 	if os.Getenv("WATCHIT_LIVE") != "1" {
 		t.Skip("set WATCHIT_LIVE=1 to run live site smoke test")

@@ -2,9 +2,13 @@ package scraper
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +35,9 @@ var (
 	rePersonRole     = regexp.MustCompile(`(?is)<div[^>]*class="[^"]*person-role[^"]*"[^>]*>(.*?)</div>`)
 	reH3Any          = regexp.MustCompile(`(?is)<h3[^>]*>(.*?)</h3>`)
 	reRelatedTitle   = regexp.MustCompile(`(?is)<h[2-5][^>]*id="related-posts-title"[^>]*>(.*?)</h[2-5]>`)
+	reFDLJSONScript  = regexp.MustCompile(`(?is)<script[^>]*type=["']application/json["'][^>]*>(.*?)</script>`)
+	reButtonTag      = regexp.MustCompile(`(?is)<button\b[^>]*>.*?</button>`)
+	reOpenButton     = regexp.MustCompile(`(?is)<button\b[^>]*>`)
 )
 
 // FetchDetail fetches and extracts banner, plot, metadata, and #downloads from a movie/series page.
@@ -163,23 +170,37 @@ func (c *Client) ParseDetail(pageURL, htmlDoc string) *model.MediaDetail {
 	// Parse #downloads section
 	dlSec := extractTagByID(htmlDoc, "section", "downloads")
 	if dlSec != "" {
-		// Note: legacy series sometimes place <div class="download-season"> right after </section>,
-		// or inside <section id="downloads">. Check both #downloads and trailing sibling download-season blocks.
-		dlScope := dlSec
-		if strings.Contains(htmlDoc, `class="download-season`) && !strings.Contains(dlSec, `class="download-season`) {
-			if secIdx := strings.Index(htmlDoc, `id="downloads"`); secIdx >= 0 {
-				dlScope = htmlDoc[secIdx:]
+		// Modern film2media-downloads (.fdl) box: JSON-driven for series, tabbed HTML for movies.
+		if fdlBlock := extractDivByClass(dlSec, "fdl"); fdlBlock != "" {
+			if seasons := c.parseFDLSeriesDownloads(fdlBlock); len(seasons) > 0 {
+				detail.IsSeries = true
+				detail.Seasons = seasons
+				detail.Seasons[0].Expanded = true
+			} else if groups := c.parseFDLMovieDownloads(fdlBlock); len(groups) > 0 {
+				detail.MovieGroups = groups
 			}
 		}
 
-		if strings.Contains(dlScope, `class="download-season`) {
-			detail.IsSeries = true
-			detail.Seasons = c.parseSeriesDownloads(dlScope)
-			if len(detail.Seasons) > 0 {
-				detail.Seasons[0].Expanded = true
+		// Legacy / previous download-season and download-list fallback.
+		if len(detail.Seasons) == 0 && len(detail.MovieGroups) == 0 {
+			// Note: legacy series sometimes place <div class="download-season"> right after </section>,
+			// or inside <section id="downloads">. Check both #downloads and trailing sibling download-season blocks.
+			dlScope := dlSec
+			if strings.Contains(htmlDoc, `class="download-season`) && !strings.Contains(dlSec, `class="download-season`) {
+				if secIdx := strings.Index(htmlDoc, `id="downloads"`); secIdx >= 0 {
+					dlScope = htmlDoc[secIdx:]
+				}
 			}
-		} else {
-			detail.MovieGroups = c.parseDownloadLists(dlScope)
+
+			if strings.Contains(dlScope, `class="download-season`) {
+				detail.IsSeries = true
+				detail.Seasons = c.parseSeriesDownloads(dlScope)
+				if len(detail.Seasons) > 0 {
+					detail.Seasons[0].Expanded = true
+				}
+			} else {
+				detail.MovieGroups = c.parseDownloadLists(dlScope)
+			}
 		}
 	}
 
@@ -836,6 +857,526 @@ func sanitizeRating(s string) string {
 	for _, r := range s {
 		if (r >= '1' && r <= '9') || (r >= '۱' && r <= '۹') {
 			return s
+		}
+	}
+	return ""
+}
+
+// --- Modern film2media-downloads (.fdl) parser ---
+
+type fdlSeriesPayload struct {
+	Base    json.RawMessage `json:"base"`
+	Seasons []fdlSeasonData `json:"seasons"`
+}
+
+type fdlSeasonData struct {
+	Types json.RawMessage `json:"types"`
+	Note  json.RawMessage `json:"note"`
+}
+
+type fdlQualityData struct {
+	Q    string              `json:"q"`
+	Spec string              `json:"spec"`
+	Eps  [][]json.RawMessage `json:"eps"`
+}
+
+func hasCSSClass(classAttr, target string) bool {
+	for _, tok := range strings.Fields(classAttr) {
+		if tok == target {
+			return true
+		}
+	}
+	return false
+}
+
+func extractDivByClass(doc, targetClass string) string {
+	lower := strings.ToLower(doc)
+	search := 0
+	for {
+		idx := strings.Index(lower[search:], "<div")
+		if idx < 0 {
+			return ""
+		}
+		pos := search + idx
+		nextIdx := pos + 4
+		if nextIdx < len(doc) && (doc[nextIdx] == '>' || doc[nextIdx] == ' ' || doc[nextIdx] == '\t' || doc[nextIdx] == '\n' || doc[nextIdx] == '\r') {
+			tagEnd, _ := findTagEnd(doc, pos)
+			if tagEnd < 0 {
+				return ""
+			}
+			openTag := doc[pos:tagEnd]
+			if hasCSSClass(extractAttr(openTag, "class"), targetClass) {
+				block, _ := findBalancedTag(doc, pos, "div")
+				return block
+			}
+			search = tagEnd
+		} else {
+			search = nextIdx
+		}
+	}
+}
+
+func fdlTypeToKind(fdlType string) string {
+	switch strings.ToLower(strings.TrimSpace(fdlType)) {
+	case "dub":
+		return "dubbed"
+	case "sub":
+		return "hardsub"
+	case "none":
+		return "original"
+	default:
+		return "other"
+	}
+}
+
+func fdlDefaultTypeTitle(fdlType string) string {
+	switch strings.ToLower(strings.TrimSpace(fdlType)) {
+	case "dub":
+		return "دوبله فارسی"
+	case "sub":
+		return "زیرنویس چسبیده"
+	case "none":
+		return "بدون زیرنویس"
+	default:
+		return ""
+	}
+}
+
+func formatFDLSizeMB(mb int) string {
+	if mb <= 0 {
+		return ""
+	}
+	if mb >= 1000 {
+		gb := float64(mb) / 1024.0
+		s := fmt.Sprintf("%.1f", gb)
+		s = strings.TrimSuffix(s, ".0")
+		return s + " GB"
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+func combineFDLQuality(q, spec string) string {
+	q = strings.TrimSpace(q)
+	spec = strings.TrimSpace(strings.ReplaceAll(spec, "·", " "))
+	spec = strings.Join(strings.Fields(spec), " ")
+	if q == "" {
+		return spec
+	}
+	if spec == "" {
+		return q
+	}
+	if strings.Contains(strings.ToLower(spec), strings.ToLower(q)) {
+		return spec
+	}
+	return q + " " + spec
+}
+
+func parseJSONInt(raw json.RawMessage) int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil {
+		return int(f)
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(str)); err == nil {
+			return v
+		}
+	}
+	return 0
+}
+
+func parseJSONStringOrInt(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return strings.TrimSpace(str)
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return strconv.Itoa(n)
+	}
+	return ""
+}
+
+func parseJSONNonZeroLabel(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == "0" || s == "false" {
+		return ""
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return strings.TrimSpace(str)
+	}
+	return ""
+}
+
+func joinFDLMediaURL(baseURL, relPath string) string {
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return ""
+	}
+	if strings.HasPrefix(relPath, "http://") || strings.HasPrefix(relPath, "https://") {
+		return relPath
+	}
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return ""
+	}
+	return strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(relPath, "/")
+}
+
+func (c *Client) parseFDLSeriesDownloads(fdlBlock string) []model.SeasonBlock {
+	m := reFDLJSONScript.FindStringSubmatch(fdlBlock)
+	if len(m) < 2 {
+		return nil
+	}
+	var payload fdlSeriesPayload
+	if err := json.Unmarshal([]byte(strings.TrimSpace(m[1])), &payload); err != nil {
+		return nil
+	}
+	if len(payload.Seasons) == 0 {
+		return nil
+	}
+
+	baseMap := make(map[string]string)
+	if trimmed := strings.TrimSpace(string(payload.Base)); strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &baseMap)
+	}
+
+	seasonTitles := make(map[int]string)
+	tabTitles := make(map[string]string)
+	for _, btn := range reButtonTag.FindAllString(fdlBlock, -1) {
+		openBtn := reOpenButton.FindString(btn)
+		cls := extractAttr(openBtn, "class")
+		txt := cleanText(btn)
+		if txt == "" {
+			continue
+		}
+		if hasCSSClass(cls, "fdl-season") {
+			if idx, err := strconv.Atoi(strings.TrimSpace(extractAttr(openBtn, "data-season"))); err == nil {
+				seasonTitles[idx] = txt
+			}
+		}
+		if hasCSSClass(cls, "fdl-tab") {
+			if t := strings.TrimSpace(extractAttr(openBtn, "data-type")); t != "" {
+				tabTitles[t] = txt
+			}
+		}
+	}
+
+	var seasons []model.SeasonBlock
+	for sIdx, sd := range payload.Seasons {
+		typesMap := make(map[string][]fdlQualityData)
+		if trimmed := strings.TrimSpace(string(sd.Types)); strings.HasPrefix(trimmed, "{") {
+			_ = json.Unmarshal([]byte(trimmed), &typesMap)
+		}
+		if len(typesMap) == 0 {
+			continue
+		}
+
+		noteMap := make(map[string][]string)
+		if trimmed := strings.TrimSpace(string(sd.Note)); strings.HasPrefix(trimmed, "{") {
+			_ = json.Unmarshal([]byte(trimmed), &noteMap)
+		}
+
+		// Order types consistently: dub, sub, none, then any other sorted keys.
+		orderedTypes := make([]string, 0, len(typesMap))
+		seenType := make(map[string]struct{}, len(typesMap))
+		for _, pref := range []string{"dub", "sub", "none"} {
+			if _, ok := typesMap[pref]; ok {
+				orderedTypes = append(orderedTypes, pref)
+				seenType[pref] = struct{}{}
+			}
+		}
+		var extraTypes []string
+		for k := range typesMap {
+			if _, ok := seenType[k]; !ok {
+				extraTypes = append(extraTypes, k)
+			}
+		}
+		sort.Strings(extraTypes)
+		orderedTypes = append(orderedTypes, extraTypes...)
+
+		title := seasonTitles[sIdx]
+		if title == "" {
+			title = fmt.Sprintf("فصل %d", sIdx+1)
+		}
+
+		badge := ""
+		for _, tk := range orderedTypes {
+			if notes := noteMap[tk]; len(notes) > 0 && strings.TrimSpace(notes[0]) != "" {
+				badge = strings.TrimSpace(notes[0])
+				break
+			}
+		}
+
+		sb := model.SeasonBlock{
+			Title: title,
+			Badge: badge,
+		}
+
+		for _, tk := range orderedTypes {
+			quals := typesMap[tk]
+			kind := fdlTypeToKind(tk)
+			grpTitle := tabTitles[tk]
+			if grpTitle == "" {
+				grpTitle = fdlDefaultTypeTitle(tk)
+			}
+			grp := model.DownloadGroup{
+				Title: grpTitle,
+				Kind:  kind,
+			}
+
+			seenURL := make(map[string]struct{})
+			for _, qd := range quals {
+				qualLabel := combineFDLQuality(qd.Q, qd.Spec)
+				for _, ep := range qd.Eps {
+					// Tuple format: [from, to, label, MB, minutes, server, path, fileId]
+					if len(ep) < 7 {
+						continue
+					}
+					serverKey := parseJSONStringOrInt(ep[5])
+					relPath := parseJSONStringOrInt(ep[6])
+					fullURL := joinFDLMediaURL(baseMap[serverKey], relPath)
+					if fullURL == "" || !isPlayableOrMediaURL(fullURL) {
+						continue
+					}
+					if _, dup := seenURL[fullURL]; dup {
+						continue
+					}
+					seenURL[fullURL] = struct{}{}
+
+					epFrom := parseJSONInt(ep[0])
+					epTo := parseJSONInt(ep[1])
+					customLbl := parseJSONNonZeroLabel(ep[2])
+					sizeMB := parseJSONInt(ep[3])
+
+					lbl := customLbl
+					if lbl == "" {
+						if epFrom > 0 && epTo > epFrom {
+							lbl = fmt.Sprintf("قسمت %02d و %02d", epFrom, epTo)
+						} else if epFrom > 0 {
+							lbl = fmt.Sprintf("قسمت %02d", epFrom)
+						} else {
+							lbl = model.CleanEpisodeLabel("", fullURL)
+						}
+					}
+
+					q := qualLabel
+					if q == "" {
+						q = model.DetectQualityLabel(lbl, fullURL)
+					}
+
+					grp.Items = append(grp.Items, model.DownloadItem{
+						Label:     lbl,
+						Quality:   q,
+						Size:      formatFDLSizeMB(sizeMB),
+						URL:       fullURL,
+						AudioKind: kind,
+					})
+				}
+			}
+
+			if len(grp.Items) > 0 {
+				sb.Groups = append(sb.Groups, grp)
+			}
+		}
+
+		if len(sb.Groups) > 0 {
+			seasons = append(seasons, sb)
+		}
+	}
+	return seasons
+}
+
+type fdlTabInfo struct {
+	Type  string
+	Title string
+}
+
+func (c *Client) parseFDLMovieDownloads(fdlBlock string) []model.DownloadGroup {
+	tabByControls := make(map[string]fdlTabInfo)
+	tabByID := make(map[string]fdlTabInfo)
+	for _, btn := range reButtonTag.FindAllString(fdlBlock, -1) {
+		openBtn := reOpenButton.FindString(btn)
+		if !hasCSSClass(extractAttr(openBtn, "class"), "fdl-tab") {
+			continue
+		}
+		info := fdlTabInfo{
+			Type:  strings.TrimSpace(extractAttr(openBtn, "data-type")),
+			Title: cleanText(btn),
+		}
+		if ctrl := strings.TrimSpace(extractAttr(openBtn, "aria-controls")); ctrl != "" {
+			tabByControls[ctrl] = info
+		}
+		if id := strings.TrimSpace(extractAttr(openBtn, "id")); id != "" {
+			tabByID[id] = info
+		}
+	}
+
+	var groups []model.DownloadGroup
+	lower := strings.ToLower(fdlBlock)
+	search := 0
+	for {
+		idx := strings.Index(lower[search:], "<div")
+		if idx < 0 {
+			break
+		}
+		pos := search + idx
+		nextIdx := pos + 4
+		if nextIdx >= len(fdlBlock) || !(fdlBlock[nextIdx] == '>' || fdlBlock[nextIdx] == ' ' || fdlBlock[nextIdx] == '\t' || fdlBlock[nextIdx] == '\n' || fdlBlock[nextIdx] == '\r') {
+			search = nextIdx
+			continue
+		}
+		tagEnd, _ := findTagEnd(fdlBlock, pos)
+		if tagEnd < 0 {
+			break
+		}
+		openTag := fdlBlock[pos:tagEnd]
+		if !hasCSSClass(extractAttr(openTag, "class"), "fdl-list") {
+			search = tagEnd
+			continue
+		}
+
+		panelHTML, endPos := findBalancedTag(fdlBlock, pos, "div")
+		panelID := strings.TrimSpace(extractAttr(openTag, "id"))
+		labeledBy := strings.TrimSpace(extractAttr(openTag, "aria-labelledby"))
+
+		info, ok := tabByControls[panelID]
+		if !ok && labeledBy != "" {
+			info, ok = tabByID[labeledBy]
+		}
+		if !ok && strings.HasPrefix(panelID, "fdl-p-") {
+			info.Type = strings.TrimPrefix(panelID, "fdl-p-")
+		}
+		if info.Title == "" {
+			info.Title = fdlDefaultTypeTitle(info.Type)
+		}
+
+		grp := model.DownloadGroup{
+			Title: info.Title,
+			Kind:  fdlTypeToKind(info.Type),
+		}
+
+		// Parse each <section class="fdl-q"> inside this panel
+		lowerPanel := strings.ToLower(panelHTML)
+		qSearch := 0
+		for {
+			qIdx := strings.Index(lowerPanel[qSearch:], "<section")
+			if qIdx < 0 {
+				break
+			}
+			qPos := qSearch + qIdx
+			qTagEnd, _ := findTagEnd(panelHTML, qPos)
+			if qTagEnd < 0 {
+				break
+			}
+			qOpen := panelHTML[qPos:qTagEnd]
+			if !hasCSSClass(extractAttr(qOpen, "class"), "fdl-q") {
+				qSearch = qTagEnd
+				continue
+			}
+
+			qBlock, qEnd := findBalancedTag(panelHTML, qPos, "section")
+			qName := ""
+			if hm := reH3Any.FindStringSubmatch(qBlock); len(hm) > 1 {
+				qName = cleanText(hm[1])
+			}
+
+			// Parse each <div class="fdl-row"> inside this quality section
+			lowerQ := strings.ToLower(qBlock)
+			rSearch := 0
+			for {
+				rIdx := strings.Index(lowerQ[rSearch:], "<div")
+				if rIdx < 0 {
+					break
+				}
+				rPos := rSearch + rIdx
+				rTagEnd, _ := findTagEnd(qBlock, rPos)
+				if rTagEnd < 0 {
+					break
+				}
+				rOpen := qBlock[rPos:rTagEnd]
+				if !hasCSSClass(extractAttr(rOpen, "class"), "fdl-row") {
+					rSearch = rTagEnd
+					continue
+				}
+
+				rowHTML, rEnd := findBalancedTag(qBlock, rPos, "div")
+				mediaURL := extractFDLRowMediaURL(rowHTML)
+				if mediaURL != "" {
+					spec := ""
+					if specDiv := extractDivByClass(rowHTML, "fdl-spec"); specDiv != "" {
+						spec = cleanText(specDiv)
+					}
+					sizeText := ""
+					if sizeDiv := extractDivByClass(rowHTML, "fdl-size"); sizeDiv != "" {
+						sizeText = cleanText(sizeDiv)
+					}
+					qual := combineFDLQuality(qName, spec)
+					if qual == "" {
+						qual = model.DetectQualityLabel(qName, spec, mediaURL)
+					}
+					lbl := qual
+					if lbl == "" {
+						lbl = filenameFromURL(mediaURL)
+					}
+					grp.Items = append(grp.Items, model.DownloadItem{
+						Label:     lbl,
+						Quality:   qual,
+						Size:      sizeText,
+						URL:       mediaURL,
+						AudioKind: grp.Kind,
+					})
+				}
+
+				if rEnd > rPos {
+					rSearch = rEnd
+				} else {
+					rSearch = rTagEnd
+				}
+			}
+
+			if qEnd > qPos {
+				qSearch = qEnd
+			} else {
+				qSearch = qTagEnd
+			}
+		}
+
+		if len(grp.Items) > 0 {
+			groups = append(groups, grp)
+		}
+
+		if endPos > pos {
+			search = endPos
+		} else {
+			search = tagEnd
+		}
+	}
+	return groups
+}
+
+func extractFDLRowMediaURL(rowHTML string) string {
+	if u := extractMovieDirectURL(rowHTML); u != "" {
+		return u
+	}
+	for _, openBtn := range reOpenButton.FindAllString(rowHTML, -1) {
+		for _, attr := range []string{"data-km", "data-copy"} {
+			if raw := strings.TrimSpace(extractAttr(openBtn, attr)); raw != "" && isPlayableOrMediaURL(raw) {
+				return raw
+			}
 		}
 	}
 	return ""

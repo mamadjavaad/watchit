@@ -726,7 +726,12 @@ private fun MovieDownloadCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (hasMeta(item.encoder)) "انکودر: ${item.encoder}" else "پخش مستقیم کیفیت اصلی",
+                text = when {
+                    hasMeta(item.encoder) && hasMeta(item.size) -> "انکودر: ${item.encoder}  ·  ${item.size}"
+                    hasMeta(item.encoder) -> "انکودر: ${item.encoder}"
+                    hasMeta(item.size) -> "حجم: ${item.size}"
+                    else -> "پخش مستقیم کیفیت اصلی"
+                },
                 color = ColTextMuted,
                 fontFamily = VazirmatnFontFamily,
                 fontSize = 12.5.sp,
