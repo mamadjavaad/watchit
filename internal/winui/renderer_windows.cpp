@@ -1048,15 +1048,33 @@ void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW
         break;
     }
 
-    case 15: { // IconSkipBack (double left triangles)
-        FillPoly3(D2D1::Point2F(cx, cy - s * 0.38f), D2D1::Point2F(cx, cy + s * 0.38f), D2D1::Point2F(cx - s * 0.48f, cy));
-        FillPoly3(D2D1::Point2F(cx + s * 0.48f, cy - s * 0.38f), D2D1::Point2F(cx + s * 0.48f, cy + s * 0.38f), D2D1::Point2F(cx, cy));
+    case 15: { // IconSkipBack (counter-clockwise time-rewind circular arrow)
+        float rad = s * 0.78f;
+        float acy = cy + s * 0.08f;
+        float topY = acy - rad;
+        float sw = strokeW * 0.88f;
+        DrawArc(cx, acy, rad, -1.5708f, 3.65f, sw, D2D1_ARC_SIZE_LARGE);
+        D2D1_POINT_2F ax[3] = {
+            D2D1::Point2F(cx + s * 0.24f, topY - s * 0.21f),
+            D2D1::Point2F(cx, topY),
+            D2D1::Point2F(cx + s * 0.24f, topY + s * 0.21f)
+        };
+        DrawPolyline(ax, 3, sw);
         break;
     }
 
-    case 16: { // IconSkipFwd (double right triangles)
-        FillPoly3(D2D1::Point2F(cx - s * 0.48f, cy - s * 0.38f), D2D1::Point2F(cx - s * 0.48f, cy + s * 0.38f), D2D1::Point2F(cx, cy));
-        FillPoly3(D2D1::Point2F(cx, cy - s * 0.38f), D2D1::Point2F(cx, cy + s * 0.38f), D2D1::Point2F(cx + s * 0.48f, cy));
+    case 16: { // IconSkipFwd (clockwise time-forward circular arrow)
+        float rad = s * 0.78f;
+        float acy = cy + s * 0.08f;
+        float topY = acy - rad;
+        float sw = strokeW * 0.88f;
+        DrawArc(cx, acy, rad, -0.51f, 4.7124f, sw, D2D1_ARC_SIZE_LARGE);
+        D2D1_POINT_2F ax[3] = {
+            D2D1::Point2F(cx - s * 0.24f, topY - s * 0.21f),
+            D2D1::Point2F(cx, topY),
+            D2D1::Point2F(cx - s * 0.24f, topY + s * 0.21f)
+        };
+        DrawPolyline(ax, 3, sw);
         break;
     }
 

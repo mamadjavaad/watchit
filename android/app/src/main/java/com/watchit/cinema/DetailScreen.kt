@@ -38,9 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -401,29 +403,62 @@ fun DetailScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        if (!d.isSeries || d.movieGroups.isNotEmpty()) {
-            d.movieGroups.forEachIndexed { gIdx, grp ->
-                item(key = "mg:$gIdx") {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        if ((!d.isSeries || d.movieGroups.isNotEmpty()) && d.movieGroups.isNotEmpty()) {
+            item(key = "movie_downloads") {
+                var selectedGroupIdx by remember(d.url) { mutableIntStateOf(0) }
+                val safeIdx = selectedGroupIdx.coerceIn(0, d.movieGroups.lastIndex)
+                val activeGrp = d.movieGroups[safeIdx]
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    if (d.movieGroups.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            d.movieGroups.forEachIndexed { gIdx, grp ->
+                                val active = gIdx == safeIdx
+                                val lbl = grp.title.ifBlank { "نسخه ${gIdx + 1}" }
+                                Box(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(17.dp))
+                                        .background(if (active) presetBrush(preset) else SolidColor(Color(0xE0222226)))
+                                        .border(1.dp, if (active) Color.Transparent else ColBorderHi, RoundedCornerShape(17.dp))
+                                        .clickable { selectedGroupIdx = gIdx }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        color = if (active) preset.onAccent else ColText,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    } else if (activeGrp.title.isNotBlank()) {
                         Text(
-                            text = grp.title.ifBlank { "لینک‌های دانلود و پخش" },
+                            text = activeGrp.title,
                             color = ColTextMuted,
                             fontFamily = VazirmatnFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                         )
                         Spacer(Modifier.height(10.dp))
-                        grp.items.forEachIndexed { idx, it ->
-                            MovieDownloadCard(
-                                item = it,
-                                preset = preset,
-                                onPlay = { onPlay(grp.items, idx, d.title, "") },
-                                onCopy = { onCopy(it.url, "لینک پخش کپی شد!") },
-                            )
-                            Spacer(Modifier.height(10.dp))
-                        }
+                    }
+                    activeGrp.items.forEachIndexed { idx, it ->
+                        MovieDownloadCard(
+                            item = it,
+                            preset = preset,
+                            onPlay = { onPlay(activeGrp.items, idx, d.title, "") },
+                            onCopy = { onCopy(it.url, "لینک پخش کپی شد!") },
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }
@@ -705,54 +740,82 @@ private fun MovieDownloadCard(
     onPlay: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(
+    val shape = RoundedCornerShape(12.dp)
+    val meta = listOfNotNull(
+        item.size.takeIf { hasMeta(it) },
+        item.encoder.takeIf { hasMeta(it) },
+    ).joinToString(" · ")
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                if (preset.useGradient) presetBrush(preset)
-                else Brush.linearGradient(listOf(preset.accent.copy(alpha = 0.18f), ColSurface))
-            )
-            .border(1.dp, ColBorderHi, shape)
-            .padding(16.dp),
+            .background(ColSurface)
+            .border(1.dp, ColBorder, shape)
+            .clickable(onClick = onPlay)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.quality.ifBlank { item.label },
                 color = ColText,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = when {
-                    hasMeta(item.encoder) && hasMeta(item.size) -> "انکودر: ${item.encoder}  ·  ${item.size}"
-                    hasMeta(item.encoder) -> "انکودر: ${item.encoder}"
-                    hasMeta(item.size) -> "حجم: ${item.size}"
-                    else -> "پخش مستقیم کیفیت اصلی"
-                },
-                color = ColTextMuted,
-                fontFamily = VazirmatnFontFamily,
-                fontSize = 12.5.sp,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AccentPillButton(
-                    label = "تماشا",
-                    icon = Icons.Rounded.PlayArrow,
-                    primary = true,
-                    preset = preset,
-                    onClick = onPlay,
-                    modifier = Modifier.weight(1f),
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = meta,
+                    color = ColTextMuted,
+                    fontFamily = VazirmatnFontFamily,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                AccentPillButton(
-                    label = "کپی لینک",
-                    icon = Icons.Rounded.ContentCopy,
-                    primary = false,
-                    preset = preset,
-                    onClick = onCopy,
-                    modifier = Modifier.weight(1f),
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0x16FFFFFF))
+                .border(1.dp, ColBorder, CircleShape)
+                .clickable(onClick = onCopy),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.ContentCopy,
+                contentDescription = "کپی لینک",
+                tint = ColTextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(presetBrush(preset))
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = preset.onAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "تماشا",
+                    color = preset.onAccent,
+                    fontFamily = VazirmatnFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
                 )
             }
         }

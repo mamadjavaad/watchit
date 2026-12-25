@@ -141,14 +141,22 @@ type App struct {
 	folderErr      map[string]string
 	folderExpanded map[string]bool
 	selectedTier   map[string]int
+	detailMovieTab int
 
 	// Player UI state
 	playlist         []model.DownloadItem
 	playlistIdx      int
 	playPrefixTitle  string
-	qualityOptions   []model.QualityOption
-	qualityIdx       int
-	qualityMenuOpen  bool
+	qualityOptions     []model.QualityOption
+	qualityIdx         int
+	qualityMenuOpen    bool
+	qualityMenuVersion string
+	episodeMenuOpen    bool
+	epMenuScrollY      float32
+	epMenuMaxScroll    float32
+	epMenuRect         winui.Rect
+	autoNextDismissed  string
+	autoNextTriggered  string
 	quickPlayGen     uint64
 	quickPlayLoading bool
 	quickPlayErr     string
@@ -659,6 +667,7 @@ func (a *App) loadDetail(pageURL string, pushHist, forceRefresh bool) {
 	a.folderErr = make(map[string]string)
 	a.folderExpanded = make(map[string]bool)
 	a.selectedTier = make(map[string]int)
+	a.detailMovieTab = 0
 	a.dataMu.Unlock()
 
 	winui.SetAnimTimer(true)
@@ -839,6 +848,9 @@ func (a *App) resumeFromHistory(entry history.Entry) {
 	a.view = ViewPlayer
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
+	a.episodeMenuOpen = false
+	a.autoNextDismissed = ""
+	a.autoNextTriggered = ""
 	a.playPrefixTitle = entry.Title
 
 	entryCopy := entry
@@ -967,6 +979,9 @@ func (a *App) quickPlayFromURL(pageURL, fallbackTitle string) {
 	a.view = ViewPlayer
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
+	a.episodeMenuOpen = false
+	a.autoNextDismissed = ""
+	a.autoNextTriggered = ""
 	a.player.Stop()
 	a.activeWatch = nil
 	a.playlist = nil
@@ -1070,6 +1085,9 @@ func (a *App) startPlayback(items []model.DownloadItem, idx int, prefixTitle str
 	a.view = ViewPlayer
 	a.trackMenuOpen = false
 	a.qualityMenuOpen = false
+	a.episodeMenuOpen = false
+	a.autoNextDismissed = ""
+	a.autoNextTriggered = ""
 	if prefixTitle != "" {
 		a.playPrefixTitle = prefixTitle
 	}
@@ -1267,6 +1285,9 @@ func (a *App) goBack() {
 		a.trackMenuOpen = false
 		a.trackMenuTab = 0
 		a.qualityMenuOpen = false
+		a.episodeMenuOpen = false
+		a.autoNextDismissed = ""
+		a.autoNextTriggered = ""
 		winui.SetCursorHidden(false)
 		if winui.IsFullscreen() {
 			winui.ToggleFullscreen()
@@ -1726,9 +1747,10 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 	}
 
 	if a.view == ViewPlayer {
-		if a.trackMenuOpen || a.qualityMenuOpen {
+		if a.trackMenuOpen || a.qualityMenuOpen || a.episodeMenuOpen {
 			a.trackMenuOpen = false
 			a.qualityMenuOpen = false
+			a.episodeMenuOpen = false
 		} else if !a.quickPlayLoading && a.quickPlayErr == "" {
 			a.player.TogglePause()
 		}
@@ -1738,6 +1760,17 @@ func (a *App) OnMouseButton(button int, down bool, x, y float32) {
 
 func (a *App) OnMouseWheel(delta, x, y float32, shift bool) {
 	if a.view == ViewPlayer {
+		if a.episodeMenuOpen && a.epMenuMaxScroll > 0 && a.epMenuRect.Contains(x, y) {
+			a.epMenuScrollY -= delta * 42
+			if a.epMenuScrollY < 0 {
+				a.epMenuScrollY = 0
+			} else if a.epMenuScrollY > a.epMenuMaxScroll {
+				a.epMenuScrollY = a.epMenuMaxScroll
+			}
+			a.osdVisibleUntil = time.Now().Add(3500 * time.Millisecond)
+			winui.RequestRedraw()
+			return
+		}
 		if a.trackMenuOpen && a.onlineSubOpen && a.onlineSubMaxScr > 0 && a.onlineSubRect.Contains(x, y) {
 			a.onlineSubScrollY -= delta * 46
 			if a.onlineSubScrollY < 0 {
@@ -1830,13 +1863,27 @@ func (a *App) OnKeyDown(vk int, ctrl, shift, alt bool) {
 			a.showToast(fmt.Sprintf("زمان‌بندی زیرنویس: %+.1f ثانیه", a.player.Snapshot().SubOffset))
 		case 'Q', 'q':
 			a.trackMenuOpen = false
+			a.episodeMenuOpen = false
 			a.qualityMenuOpen = !a.qualityMenuOpen
+			if a.qualityMenuOpen {
+				a.qualityMenuVersion = ""
+			}
+		case 'E', 'e':
+			if len(a.playlist) > 1 {
+				a.trackMenuOpen = false
+				a.qualityMenuOpen = false
+				a.episodeMenuOpen = !a.episodeMenuOpen
+				if a.episodeMenuOpen {
+					a.scrollEpisodeMenuToActive()
+				}
+			}
 		case 'F', 'f', winui.VKF11:
 			winui.ToggleFullscreen()
 		case winui.VKEscape:
-			if a.trackMenuOpen || a.qualityMenuOpen {
+			if a.trackMenuOpen || a.qualityMenuOpen || a.episodeMenuOpen {
 				a.trackMenuOpen = false
 				a.qualityMenuOpen = false
+				a.episodeMenuOpen = false
 			} else if winui.IsFullscreen() {
 				winui.ToggleFullscreen()
 			} else {

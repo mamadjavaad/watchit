@@ -1002,15 +1002,33 @@ void wi_draw_vector_icon(int kind, float cx, float cy, float size, float strokeW
         break;
     }
 
-    case 15: { // IconSkipBack
-        FillPoly3CG(CGPointMake(cx, cy - s * 0.38f), CGPointMake(cx, cy + s * 0.38f), CGPointMake(cx - s * 0.48f, cy));
-        FillPoly3CG(CGPointMake(cx + s * 0.48f, cy - s * 0.38f), CGPointMake(cx + s * 0.48f, cy + s * 0.38f), CGPointMake(cx, cy));
+    case 15: { // IconSkipBack (counter-clockwise time-rewind circular arrow)
+        float rad = s * 0.78f;
+        float acy = cy + s * 0.08f;
+        float topY = acy - rad;
+        float sw = strokeW * 0.88f;
+        DrawArcCG(cx, acy, rad, -1.5708f, 3.65f, sw);
+        CGPoint ax[3] = {
+            CGPointMake(cx + s * 0.24f, topY - s * 0.21f),
+            CGPointMake(cx, topY),
+            CGPointMake(cx + s * 0.24f, topY + s * 0.21f)
+        };
+        DrawPolylineCG(ax, 3, sw, false);
         break;
     }
 
-    case 16: { // IconSkipFwd
-        FillPoly3CG(CGPointMake(cx - s * 0.48f, cy - s * 0.38f), CGPointMake(cx - s * 0.48f, cy + s * 0.38f), CGPointMake(cx, cy));
-        FillPoly3CG(CGPointMake(cx, cy - s * 0.38f), CGPointMake(cx, cy + s * 0.38f), CGPointMake(cx + s * 0.48f, cy));
+    case 16: { // IconSkipFwd (clockwise time-forward circular arrow)
+        float rad = s * 0.78f;
+        float acy = cy + s * 0.08f;
+        float topY = acy - rad;
+        float sw = strokeW * 0.88f;
+        DrawArcCG(cx, acy, rad, -0.51f, 4.7124f, sw);
+        CGPoint ax[3] = {
+            CGPointMake(cx - s * 0.24f, topY - s * 0.21f),
+            CGPointMake(cx, topY),
+            CGPointMake(cx - s * 0.24f, topY + s * 0.21f)
+        };
+        DrawPolylineCG(ax, 3, sw, false);
         break;
     }
 

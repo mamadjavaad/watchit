@@ -66,9 +66,219 @@ func (a *App) renderHome() {
 		return
 	}
 
-	y := headerHeight + 10 - a.scrollY
+	y := -a.scrollY
 
-	// Dismissible update banner above Hero when a newer GitHub Release exists
+	// 1. Full-Bleed Edge-to-Edge Cinema Hero Spotlight (flush to top, left & right)
+	if len(hp.Hero) > 0 {
+		if a.heroIdx >= len(hp.Hero) {
+			a.heroIdx = 0
+		}
+		hero := hp.Hero[a.heroIdx]
+		heroH := w / 2.05
+		minHeroH := float32(470)
+		switch {
+		case w < 560:
+			minHeroH = 320
+		case w < 760:
+			minHeroH = 380
+		}
+		if heroH < minHeroH {
+			heroH = minHeroH
+		}
+		if heroH > 660 {
+			heroH = 660
+		}
+		if maxHeroH := h * 0.78; heroH > maxHeroH {
+			heroH = maxHeroH
+		}
+		if heroH < 300 {
+			heroH = 300
+		}
+		heroR := winui.Rect{X: 0, Y: y, W: w, H: heroH}
+		heroHover := a.getHover("home:hero")
+
+		if heroR.Y+heroR.H > -80 && heroR.Y < h+80 {
+			// Edge-to-edge banner image (top-weighted crop so faces/subjects stay framed cleanly)
+			a.drawCachedImageAligned(hero.BannerURL, heroR, 0, true, 0.14, 1.0)
+
+			// Subtle ambient cinema glow on the right editorial side
+			if a.theme.GlowScale > 0.01 {
+				a.drawScaledGlow(w*0.84, heroR.Y+heroH*0.58, w*0.36, heroH*0.48, a.theme.Preset.Glow, 0.14+0.04*heroHover)
+				if a.theme.Preset.UseGradient {
+					a.drawScaledGlow(w*0.76, heroR.Y+heroH*0.74, w*0.30, heroH*0.40, a.theme.Preset.Secondary, 0.10+0.03*heroHover)
+				}
+			}
+
+			// Soft top scrim so the floating transparent header stays crisp over bright artwork
+			winui.FillGrad4Rect(
+				winui.Rect{X: 0, Y: heroR.Y, W: w, H: 108},
+				0, true, 0.35, 0.72,
+				winui.RGBA(10, 10, 14, 0.72),
+				winui.RGBA(10, 10, 14, 0.34),
+				winui.RGBA(10, 10, 14, 0.08),
+				winui.RGBA(10, 10, 14, 0.00),
+			)
+
+			// Gentle right-side editorial vignette for RTL typography contrast
+			winui.FillGrad4Rect(
+				heroR, 0, false, 0.42, 0.74,
+				winui.RGBA(12, 12, 16, 0.00),
+				winui.RGBA(12, 12, 16, 0.04),
+				winui.RGBA(12, 12, 16, 0.38),
+				winui.RGBA(12, 12, 16, 0.78),
+			)
+
+			// Seamless bottom fade directly into #0F0F0F canvas (ColBg)
+			winui.FillGrad4Rect(
+				winui.Rect{X: 0, Y: heroR.Y + heroH*0.40, W: w, H: heroH * 0.60},
+				0, true, 0.36, 0.74,
+				ColBg.WithAlpha(0.00),
+				ColBg.WithAlpha(0.22),
+				ColBg.WithAlpha(0.76),
+				ColBg,
+			)
+
+			// Bottom-right RTL editorial stack (Eyebrow meta chips + Title + Watch/Info CTAs)
+			rightEdge := w - padX
+			titleSize := float32(42)
+			if w < 640 {
+				titleSize = 24
+			} else if w < 960 {
+				titleSize = 32
+			}
+			watchW, infoW, btnH, btnFont := float32(166), float32(148), float32(44), float32(14)
+			if w < 640 {
+				watchW, infoW, btnH, btnFont = 136, 120, 38, 12.5
+			}
+			availTitleW := w - padX*2
+			blockW := availTitleW
+			if w >= 760 {
+				blockW = w * 0.56
+				if blockW > 680 {
+					blockW = 680
+				}
+			}
+			blockX := rightEdge - blockW
+			btnY := heroR.Y + heroH - btnH - 36
+			titleH := float32(54)
+			if titleSize < 30 {
+				titleH = 42
+			}
+			titleY := btnY - titleH - 14
+
+			// Eyebrow metadata pills (IMDb rating + year) above title
+			metaRight := rightEdge
+			metaY := titleY - 30
+			if hasMeta(hero.Rating) {
+				rText := "IMDb " + hero.Rating
+				rw := drawBadge(metaRight-winui.MeasureTextWidth(rText, 11.5, 700)-20, metaY, rText, accent.WithAlpha(0.24), ColText, 11.5)
+				metaRight -= rw + 8
+			}
+			if hasMeta(hero.Year) {
+				yw := drawBadge(metaRight-winui.MeasureTextWidth(hero.Year, 11.5, 600)-20, metaY, hero.Year, winui.RGBA(255, 255, 255, 0.12), ColText, 11.5)
+				metaRight -= yw + 8
+			}
+
+			drawShadowText(hero.Title, winui.Rect{X: blockX, Y: titleY, W: blockW, H: titleH},
+				titleSize, 700, ColText, alignRightEdge(hero.Title), winui.VAlignCenter, false, true)
+
+			watchBtn := winui.Rect{X: rightEdge - watchW, Y: btnY, W: watchW, H: btnH}
+			a.drawPillButton(watchBtn, "تماشا کنید", winui.IconPlay, btnFont, a.getHover("home:hero_btn"), true, accent)
+
+			a.registerHit("home:hero", heroR, true, func(_, _ float32) {
+				a.openDetail(hero.URL)
+			})
+			heroURL := hero.URL
+			heroTitle := hero.Title
+			a.registerHit("home:hero_btn", watchBtn, true, func(_, _ float32) {
+				a.quickPlayFromURL(heroURL, heroTitle)
+			})
+			if availTitleW >= 270 {
+				infoBtn := winui.Rect{X: watchBtn.X - 12 - infoW, Y: btnY, W: infoW, H: btnH}
+				a.drawPillButton(infoBtn, "جزئیات بیشتر", -1, btnFont, a.getHover("home:hero_info"), false, accent)
+				a.registerHit("home:hero_info", infoBtn, true, func(_, _ float32) {
+					a.openDetail(hero.URL)
+				})
+			}
+
+			// Sleek pagination capsule dots on bottom-left (clickable slide switcher)
+			if len(hp.Hero) > 1 {
+				const dotH = float32(6)
+				const dotGap = float32(7)
+				const activeDotW = float32(26)
+				const idleDotW = float32(7)
+				dx := padX
+				dy := btnY + (btnH-dotH)*0.5
+				for i := range hp.Hero {
+					dw := idleDotW
+					col := winui.RGBA(255, 255, 255, 0.34)
+					if i == a.heroIdx {
+						dw = activeDotW
+						col = accent
+					}
+					dotID := fmt.Sprintf("home:hero_dot:%d", i)
+					dhov := a.getHover(dotID)
+					if i != a.heroIdx && dhov > 0.05 {
+						col = lerpColor(col, winui.RGBA(255, 255, 255, 0.78), dhov)
+					}
+					if i == a.heroIdx {
+						a.drawScaledGlow(dx+dw*0.5, dy+dotH*0.5, 22, 12, a.theme.Preset.Glow, 0.32)
+					}
+					winui.FillRoundedRect(winui.Rect{X: dx, Y: dy, W: dw, H: dotH}, dotH*0.5, col)
+					idxCopy := i
+					a.registerHit(dotID, winui.Rect{X: dx - 3, Y: dy - 8, W: dw + 6, H: dotH + 16}, true, func(_, _ float32) {
+						a.heroIdx = idxCopy
+						a.heroAutoAt = time.Now().Add(7 * time.Second)
+					})
+					dx += dw + dotGap
+				}
+
+				// Refined circular glass edge buttons (< left Next / > right Prev)
+				btnSz := float32(42)
+				inset := float32(20)
+				chevSz := float32(16)
+				navY := heroR.Y + headerHeight*0.5 + (heroH-headerHeight*0.5-btnSz)*0.5
+				if w < 640 {
+					btnSz = 34
+					inset = 12
+					chevSz = 14
+					navY = heroR.Y + heroH*0.40
+				}
+				navBtns := []struct {
+					id   string
+					x    float32
+					icon int
+					step int
+				}{
+					{"home:hero_next", inset, winui.IconChevronLeft, 1},
+					{"home:hero_prev", w - inset - btnSz, winui.IconChevronRight, -1},
+				}
+				for _, nb := range navBtns {
+					r := winui.Rect{X: nb.x, Y: navY, W: btnSz, H: btnSz}
+					hov := a.getHover(nb.id)
+					cx, cy := r.X+btnSz*0.5, r.Y+btnSz*0.5
+					if hov > 0.02 {
+						a.drawScaledGlow(cx, cy, btnSz*0.85, btnSz*0.85, a.theme.Preset.Glow, 0.24*hov)
+					}
+					fill := lerpColor(winui.RGBA(14, 14, 18, 0.52), winui.RGBA(34, 38, 56, 0.88), hov)
+					winui.FillRoundedRect(r, btnSz*0.5, fill)
+					winui.StrokeRoundedRect(r, btnSz*0.5, 1.0, lerpColor(winui.RGBA(255, 255, 255, 0.20), accent.WithAlpha(0.90), hov))
+					winui.DrawIcon(nb.icon, cx, cy, chevSz, 2.0, winui.RGBA(255, 255, 255, 0.94))
+
+					stepDelta := nb.step
+					a.registerHit(nb.id, r, true, func(_, _ float32) {
+						a.heroIdx = (a.heroIdx + stepDelta + len(hp.Hero)) % len(hp.Hero)
+						a.heroAutoAt = time.Now().Add(7 * time.Second)
+					})
+				}
+			}
+		}
+		y += heroH + 14
+	} else {
+		y += headerHeight + 10
+	}
+
+	// Dismissible update banner below Hero so the hero stays flush to top
 	a.dataMu.Lock()
 	upd := a.updateResult
 	updDismissed := a.updateDismissed
@@ -110,166 +320,7 @@ func (a *App) renderHome() {
 		if txtW > 40 {
 			winui.DrawText(msg, winui.Rect{X: txtX, Y: banR.Y, W: txtW, H: banH}, 13, 600, ColText, alignRightEdge(msg), winui.VAlignCenter, false, true)
 		}
-		y += banH + 12
-	}
-
-	// 1. Ref #1 Inset Rounded Cinema Hero Card with Soft Ambient Backlight Glow
-	if len(hp.Hero) > 0 {
-		if a.heroIdx >= len(hp.Hero) {
-			a.heroIdx = 0
-		}
-		hero := hp.Hero[a.heroIdx]
-		heroH := contentW / 2.15
-		minHeroH := float32(430)
-		switch {
-		case w < 560:
-			minHeroH = 260
-		case w < 760:
-			minHeroH = 320
-		}
-		if heroH < minHeroH {
-			heroH = minHeroH
-		}
-		if heroH > 600 {
-			heroH = 600
-		}
-		if maxHeroH := h * 0.68; heroH > maxHeroH {
-			heroH = maxHeroH
-		}
-		if heroH < 250 {
-			heroH = 250
-		}
-		heroR := winui.Rect{X: padX, Y: y, W: contentW, H: heroH}
-		heroHover := a.getHover("home:hero")
-
-		if heroR.Y+heroR.H > -80 && heroR.Y < h+80 {
-			// Soft ambient cinema glow radiating behind the inset rounded card
-			if a.theme.Preset.UseGradient {
-				a.drawScaledGlow(heroR.X+heroR.W*0.24, heroR.Y+heroR.H*0.28, heroR.W*0.50, heroH*0.64, a.theme.Preset.Glow, 0.24+0.06*heroHover)
-				a.drawScaledGlow(heroR.X+heroR.W*0.72, heroR.Y+heroR.H*0.72, heroR.W*0.48, heroH*0.60, a.theme.Preset.Secondary, 0.18+0.05*heroHover)
-			} else {
-				a.drawScaledGlow(heroR.X+heroR.W*0.30, heroR.Y+heroR.H*0.58, heroR.W*0.55, heroH*0.72, a.theme.Preset.Glow, 0.20+0.06*heroHover)
-			}
-
-			a.drawCachedImageAligned(hero.BannerURL, heroR, 20, true, 0.12, 1.0)
-
-			// Light right & bottom 4-stop vignettes preserving full brightness across hero artwork
-			winui.FillGrad4Rect(
-				heroR, 20, false, 0.50, 0.75,
-				winui.RGBA(10, 10, 14, 0.00),
-				winui.RGBA(10, 10, 14, 0.00),
-				winui.RGBA(10, 10, 14, 0.22),
-				winui.RGBA(10, 10, 14, 0.56),
-			)
-			winui.FillGrad4Rect(
-				winui.Rect{X: heroR.X, Y: heroR.Y + heroH*0.54, W: heroR.W, H: heroH * 0.46},
-				20, true, 0.40, 0.78,
-				winui.RGBA(10, 10, 14, 0.00),
-				winui.RGBA(10, 10, 14, 0.14),
-				winui.RGBA(10, 10, 14, 0.56),
-				winui.RGBA(10, 10, 14, 0.80),
-			)
-			winui.StrokeRoundedRect(heroR, 20, 1.0, winui.RGBA(255, 255, 255, 0.13))
-
-			// Bottom-right RTL editorial stack (consistent across all slides: Title + Watch/Info CTAs)
-			inPad := float32(40)
-			if w < 560 {
-				inPad = 18
-			} else if w < 760 {
-				inPad = 24
-			}
-			titleSize := float32(36)
-			if w < 640 {
-				titleSize = 22
-			} else if w < 960 {
-				titleSize = 28
-			}
-			watchW, infoW, btnH, btnFont := float32(158), float32(146), float32(44), float32(14)
-			if w < 640 {
-				watchW, infoW, btnH, btnFont = 132, 118, 38, 12.5
-			}
-			rightEdge := heroR.X + heroR.W - inPad
-			availTitleW := heroR.W - inPad*2
-			blockW := availTitleW
-			if w >= 760 {
-				blockW = heroR.W * 0.60
-			}
-			blockX := rightEdge - blockW
-			btnY := heroR.Y + heroH - btnH - 28
-			titleGap := float32(64)
-			if titleSize < 30 {
-				titleGap = 54
-			}
-			titleY := btnY - titleGap
-
-			drawShadowText(hero.Title, winui.Rect{X: blockX, Y: titleY, W: blockW, H: 50},
-				titleSize, 700, ColText, alignRightEdge(hero.Title), winui.VAlignCenter, false, true)
-
-			watchBtn := winui.Rect{X: rightEdge - watchW, Y: btnY, W: watchW, H: btnH}
-			a.drawPillButton(watchBtn, "تماشا کنید", winui.IconPlay, btnFont, a.getHover("home:hero_btn"), true, accent)
-
-			a.registerHit("home:hero", heroR, true, func(_, _ float32) {
-				a.openDetail(hero.URL)
-			})
-			heroURL := hero.URL
-			heroTitle := hero.Title
-			a.registerHit("home:hero_btn", watchBtn, true, func(_, _ float32) {
-				a.quickPlayFromURL(heroURL, heroTitle)
-			})
-			if availTitleW >= 270 {
-				infoBtn := winui.Rect{X: watchBtn.X - 12 - infoW, Y: btnY, W: infoW, H: btnH}
-				a.drawPillButton(infoBtn, "جزئیات بیشتر", -1, btnFont, a.getHover("home:hero_info"), false, accent)
-				a.registerHit("home:hero_info", infoBtn, true, func(_, _ float32) {
-					a.openDetail(hero.URL)
-				})
-			}
-
-			// Hero RTL vertical edge pills (< left Next / > right Prev)
-			if len(hp.Hero) > 1 {
-				pillW, pillH, pillR := float32(32), float32(56), float32(10)
-				inset := float32(16)
-				chevSz := float32(16)
-				pillY := heroR.Y + (heroH-pillH)*0.5
-				if w < 640 {
-					pillW, pillH, pillR = 26, 44, 9
-					inset = 10
-					chevSz = 14
-					pillY = heroR.Y + heroH*0.34
-				}
-				navBtns := []struct {
-					id   string
-					x    float32
-					icon int
-					step int
-				}{
-					{"home:hero_next", heroR.X + inset, winui.IconChevronLeft, 1},
-					{"home:hero_prev", heroR.X + heroR.W - inset - pillW, winui.IconChevronRight, -1},
-				}
-				for _, nb := range navBtns {
-					r := winui.Rect{X: nb.x, Y: pillY, W: pillW, H: pillH}
-					hov := a.getHover(nb.id)
-					cx, cy := r.X+pillW*0.5, r.Y+pillH*0.5
-					winui.FillRoundedRect(winui.Rect{X: r.X, Y: r.Y + 2, W: pillW, H: pillH}, pillR, winui.RGBA(0, 0, 0, 0.42))
-					if hov > 0.02 {
-						a.drawScaledGlow(cx, cy, 32, 38, a.theme.Preset.Glow, 0.22*hov)
-					}
-					fill := lerpColor(winui.RGBA(18, 18, 22, 0.80), winui.RGBA(44, 44, 52, 0.95), hov)
-					if a.theme.Preset.UseGradient {
-						fill = lerpColor(winui.RGBA(16, 18, 26, 0.80), winui.RGBA(34, 44, 72, 0.95), hov)
-					}
-					winui.FillRoundedRect(r, pillR, fill)
-					winui.StrokeRoundedRect(r, pillR, 1.2, lerpColor(winui.RGBA(255, 255, 255, 0.26), accent.WithAlpha(0.92), hov))
-					winui.DrawIcon(nb.icon, cx, cy, chevSz, 2.2, winui.RGBA(255, 255, 255, 0.96))
-
-					stepDelta := nb.step
-					a.registerHit(nb.id, r, true, func(_, _ float32) {
-						a.heroIdx = (a.heroIdx + stepDelta + len(hp.Hero)) % len(hp.Hero)
-						a.heroAutoAt = time.Now().Add(7 * time.Second)
-					})
-				}
-			}
-		}
-		y += heroH + 30
+		y += banH + 18
 	}
 
 	// 1.5. Continue Watching RTL Landscape Rail (right below hero spotlight)

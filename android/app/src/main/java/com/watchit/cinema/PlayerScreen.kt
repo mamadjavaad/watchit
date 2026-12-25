@@ -35,7 +35,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -215,11 +217,15 @@ fun PlayerScreen(
     var showOsd by remember { mutableStateOf(true) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showTrackDialog by remember { mutableStateOf(false) }
+    var showEpisodeDialog by remember { mutableStateOf(false) }
     var trackMenuTab by remember { mutableIntStateOf(0) }
     var isLandscape by remember { mutableStateOf(true) }
 
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
+    var playbackEnded by remember { mutableStateOf(false) }
+    var autoNextDismissedUrl by remember { mutableStateOf("") }
+    var autoNextTriggeredUrl by remember { mutableStateOf("") }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var positionSec by remember { mutableDoubleStateOf(launch.startPositionSec) }
     var durationSec by remember { mutableDoubleStateOf(0.0) }
@@ -395,6 +401,7 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                playbackEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
                     playbackError = null
                     if (exoPlayer.duration > 0 && exoPlayer.duration != C.TIME_UNSET) {
@@ -626,10 +633,46 @@ fun PlayerScreen(
     }
 
     // Auto-hide OSD while playing
-    LaunchedEffect(showOsd, isPlaying, showQualityDialog, showTrackDialog) {
-        if (showOsd && isPlaying && !showQualityDialog && !showTrackDialog) {
+    LaunchedEffect(showOsd, isPlaying, showQualityDialog, showTrackDialog, showEpisodeDialog) {
+        if (showOsd && isPlaying && !showQualityDialog && !showTrackDialog && !showEpisodeDialog) {
             delay(3800)
             showOsd = false
+        }
+    }
+
+    // Reset auto-next state whenever episode changes
+    val curStreamUrl = currentItem?.url.orEmpty()
+    LaunchedEffect(curStreamUrl) {
+        playbackEnded = false
+        autoNextDismissedUrl = ""
+        autoNextTriggeredUrl = ""
+    }
+
+    val hasNextEpisode = playlist.size > 1 && playlistIdx + 1 < playlist.size
+    val autoNextWindowSec = if (durationSec > 12.0 && durationSec <= 60.0) 10.0 else 30.0
+    val autoNextRemSec = (durationSec - positionSec).coerceAtLeast(0.0)
+    val autoNextEligible = hasNextEpisode &&
+        curStreamUrl.isNotBlank() &&
+        autoNextDismissedUrl != curStreamUrl &&
+        playbackError == null &&
+        !isBuffering
+
+    val showAutoNextCard = autoNextEligible &&
+        !playbackEnded &&
+        durationSec > 12.0 &&
+        positionSec > 5.0 &&
+        autoNextRemSec <= autoNextWindowSec &&
+        autoNextRemSec > 0.6
+
+    // Automatically advance to next episode at end of playback
+    LaunchedEffect(autoNextEligible, playbackEnded, autoNextRemSec, isPlaying, curStreamUrl) {
+        if (autoNextEligible && autoNextTriggeredUrl != curStreamUrl) {
+            val reachedEnd = playbackEnded || (isPlaying && durationSec > 12.0 && positionSec > 5.0 && autoNextRemSec <= 0.6)
+            if (reachedEnd) {
+                autoNextTriggeredUrl = curStreamUrl
+                persistProgress(durationSec)
+                playlistIdx += 1
+            }
         }
     }
 
@@ -1011,24 +1054,79 @@ fun PlayerScreen(
 
                             Spacer(Modifier.weight(1f))
 
-                            IconButton(
-                                onClick = {
-                                    showTrackDialog = false
-                                    showQualityDialog = !showQualityDialog
-                                    showOsd = true
-                                },
+                            if (playlist.size > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(15.dp))
+                                        .background(if (showEpisodeDialog) presetBrush(preset) else SolidColor(Color(0x28FFFFFF)))
+                                        .border(1.dp, if (showEpisodeDialog) Color.Transparent else Color(0x38FFFFFF), RoundedCornerShape(15.dp))
+                                        .clickable {
+                                            showQualityDialog = false
+                                            showTrackDialog = false
+                                            showEpisodeDialog = !showEpisodeDialog
+                                            showOsd = true
+                                        }
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "قسمت‌ها (${playlist.size})",
+                                        color = if (showEpisodeDialog) preset.onAccent else Color.White,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+
+                            val activeOpt = qualityOptions.getOrNull(activeQualityIdx)
+                            val qualPillLabel = remember(activeOpt) {
+                                val res = when {
+                                    activeOpt == null -> ""
+                                    activeOpt.resolution == 2160 -> "4K"
+                                    activeOpt.resolution > 0 -> "${activeOpt.resolution}p"
+                                    else -> activeOpt.shortLabel
+                                }
+                                val ver = when (activeOpt?.audioKind) {
+                                    "dubbed" -> "دوبله"
+                                    "hardsub" -> "زیرنویس"
+                                    "original" -> "اصلی"
+                                    else -> ""
+                                }
+                                listOf(res, ver).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "کیفیت" }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(if (showQualityDialog) presetBrush(preset) else SolidColor(Color(0x28FFFFFF)))
+                                    .border(1.dp, if (showQualityDialog) Color.Transparent else Color(0x38FFFFFF), RoundedCornerShape(15.dp))
+                                    .clickable {
+                                        showTrackDialog = false
+                                        showEpisodeDialog = false
+                                        showQualityDialog = !showQualityDialog
+                                        showOsd = true
+                                    }
+                                    .padding(horizontal = 11.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    Icons.Rounded.HighQuality,
-                                    contentDescription = "کیفیت",
-                                    tint = if (showQualityDialog) preset.hover else Color.White,
-                                    modifier = Modifier.size(23.dp),
+                                Text(
+                                    text = qualPillLabel,
+                                    color = if (showQualityDialog) preset.onAccent else Color.White,
+                                    fontFamily = VazirmatnFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
                                 )
                             }
 
                             IconButton(
                                 onClick = {
                                     showQualityDialog = false
+                                    showEpisodeDialog = false
                                     showTrackDialog = !showTrackDialog
                                     showOsd = true
                                 },
@@ -1052,8 +1150,122 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Quality Selector Overlay
+                    // Episode List Selector Overlay
+                    if (showEpisodeDialog && playlist.size > 1) {
+                        val listState = rememberLazyListState(
+                            initialFirstVisibleItemIndex = (playlistIdx - 2).coerceAtLeast(0),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0x88000000))
+                                .clickable { showEpisodeDialog = false },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = ColDrawer,
+                                border = BorderStroke(1.dp, ColBorderHi),
+                                modifier = Modifier
+                                    .width(320.dp)
+                                    .heightIn(max = 360.dp)
+                                    .clickable(enabled = false) {},
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${playlist.size} قسمت",
+                                            color = ColTextMuted,
+                                            fontFamily = VazirmatnFontFamily,
+                                            fontSize = 12.sp,
+                                        )
+                                        Text(
+                                            text = "لیست قسمت‌ها",
+                                            color = ColText,
+                                            fontFamily = VazirmatnFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    LazyColumn(
+                                        state = listState,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        itemsIndexed(playlist) { idx, ep ->
+                                            val active = idx == playlistIdx
+                                            val epLbl = ep.label.ifBlank { "قسمت %02d".format(idx + 1) }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (active) presetBrush(preset) else SolidColor(Color(0x14FFFFFF)))
+                                                    .clickable {
+                                                        showEpisodeDialog = false
+                                                        if (idx != playlistIdx) {
+                                                            persistProgress()
+                                                            playlistIdx = idx
+                                                            showOsd = true
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                if (active) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = preset.onAccent, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            text = "در حال پخش",
+                                                            color = preset.onAccent.copy(alpha = 0.88f),
+                                                            fontFamily = VazirmatnFontFamily,
+                                                            fontSize = 11.sp,
+                                                        )
+                                                    }
+                                                } else {
+                                                    Spacer(Modifier.width(4.dp))
+                                                }
+                                                Text(
+                                                    text = epLbl,
+                                                    color = if (active) preset.onAccent else ColText,
+                                                    fontFamily = VazirmatnFontFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quality & Version Selector Overlay
                     if (showQualityDialog) {
+                        val availableVersions = remember(qualityOptions) {
+                            val present = qualityOptions.map { it.audioKind.ifBlank { "other" } }.toSet()
+                            listOf("dubbed", "hardsub", "original", "other").filter { it in present }
+                        }
+                        val showVersionTabs = availableVersions.size > 1
+                        var selectedVersion by remember(showQualityDialog, activeQualityIdx) {
+                            mutableStateOf(
+                                qualityOptions.getOrNull(activeQualityIdx)?.audioKind?.ifBlank { "other" }
+                                    ?: availableVersions.firstOrNull()
+                                    ?: "other"
+                            )
+                        }
+                        val filteredOptions = remember(qualityOptions, showVersionTabs, selectedVersion) {
+                            qualityOptions.mapIndexedNotNull { idx, opt ->
+                                val k = opt.audioKind.ifBlank { "other" }
+                                if (!showVersionTabs || k == selectedVersion) idx to opt else null
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1066,25 +1278,70 @@ fun PlayerScreen(
                                 color = ColDrawer,
                                 border = BorderStroke(1.dp, ColBorderHi),
                                 modifier = Modifier
-                                    .width(300.dp)
-                                    .heightIn(max = 320.dp)
+                                    .width(320.dp)
+                                    .heightIn(max = 340.dp)
                                     .clickable(enabled = false) {},
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Text(
-                                        text = "کیفیت پخش",
+                                        text = "کیفیت و نسخه پخش",
                                         color = ColText,
                                         fontFamily = VazirmatnFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
                                     )
+                                    if (showVersionTabs) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            availableVersions.forEach { ver ->
+                                                val isSel = ver == selectedVersion
+                                                val verTitle = when (ver) {
+                                                    "dubbed" -> if (availableVersions.size >= 3) "دوبله" else "دوبله فارسی"
+                                                    "hardsub" -> if (availableVersions.size >= 3) "زیرنویس" else "زیرنویس چسبیده"
+                                                    "original" -> "زبان اصلی"
+                                                    else -> "سایر"
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(30.dp)
+                                                        .clip(RoundedCornerShape(15.dp))
+                                                        .background(if (isSel) presetBrush(preset) else SolidColor(Color(0x18FFFFFF)))
+                                                        .border(1.dp, if (isSel) Color.Transparent else ColBorder, RoundedCornerShape(15.dp))
+                                                        .clickable { selectedVersion = ver },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = verTitle,
+                                                        color = if (isSel) preset.onAccent else ColText,
+                                                        fontFamily = VazirmatnFontFamily,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Spacer(Modifier.height(10.dp))
-                                    if (qualityOptions.isEmpty()) {
+                                    if (filteredOptions.isEmpty()) {
                                         Text("تغییر کیفیت برای این مورد در دسترس نیست.", color = ColTextMuted, fontFamily = VazirmatnFontFamily, fontSize = 12.5.sp)
                                     } else {
                                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            itemsIndexed(qualityOptions) { idx, opt ->
+                                            items(filteredOptions, key = { it.first }) { (idx, opt) ->
                                                 val active = idx == activeQualityIdx
+                                                val displayLabel = if (showVersionTabs) {
+                                                    opt.label
+                                                        .replace(" — دوبله", "")
+                                                        .replace(" — زیرنویس", "")
+                                                        .replace(" — زبان اصلی", "")
+                                                        .trim()
+                                                } else {
+                                                    opt.label
+                                                }
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1132,7 +1389,7 @@ fun PlayerScreen(
                                                         Icon(Icons.Rounded.Check, contentDescription = null, tint = preset.onAccent, modifier = Modifier.size(16.dp))
                                                         Spacer(Modifier.width(8.dp))
                                                     }
-                                                    Text(opt.label, color = ColText, fontFamily = VazirmatnFontFamily, fontSize = 13.sp)
+                                                    Text(displayLabel, color = ColText, fontFamily = VazirmatnFontFamily, fontSize = 13.sp)
                                                 }
                                             }
                                         }
@@ -1794,6 +2051,116 @@ fun PlayerScreen(
                                     }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Auto-Next ("قسمت بعدی") Card (visible in last 30s even when OSD hides)
+            if (showAutoNextCard && !showQualityDialog && !showTrackDialog && !showEpisodeDialog) {
+                val nextEp = playlist.getOrNull(playlistIdx + 1)
+                if (nextEp != null) {
+                    val secsLeft = kotlin.math.ceil(autoNextRemSec).toInt().coerceAtLeast(1)
+                    val progressFrac = (1.0 - autoNextRemSec / autoNextWindowSec).toFloat().coerceIn(0f, 1f)
+                    val nextLbl = nextEp.label.ifBlank { "قسمت %02d".format(playlistIdx + 2) }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xF0121216),
+                        border = BorderStroke(1.dp, ColBorderHi),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 20.dp, bottom = if (showOsd) 114.dp else 24.dp)
+                            .width(292.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Text(
+                                text = "قسمت بعدی · پخش خودکار تا $secsLeft ثانیه",
+                                color = ColTextMuted,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = nextLbl,
+                                color = ColText,
+                                fontFamily = VazirmatnFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0x20FFFFFF))
+                                        .border(1.dp, ColBorder, RoundedCornerShape(16.dp))
+                                        .clickable { autoNextDismissedUrl = curStreamUrl }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "لغو",
+                                        color = ColText,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(presetBrush(preset))
+                                        .clickable {
+                                            autoNextTriggeredUrl = curStreamUrl
+                                            persistProgress(durationSec)
+                                            playlistIdx += 1
+                                        }
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = preset.onAccent, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "پخش الان",
+                                            color = preset.onAccent,
+                                            fontFamily = VazirmatnFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0x24FFFFFF)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progressFrac)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(preset.accent),
+                                )
                             }
                         }
                     }

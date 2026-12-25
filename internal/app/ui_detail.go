@@ -74,8 +74,8 @@ func (a *App) renderDetail() {
 	y += 42
 
 	if !d.IsSeries || len(d.MovieGroups) > 0 {
-		for gIdx, grp := range d.MovieGroups {
-			y = a.renderMovieGroup(d, gIdx, grp, padX, y, contentW, h)
+		if len(d.MovieGroups) > 0 {
+			y = a.renderMovieDownloads(d, padX, y, contentW, h)
 		}
 	}
 
@@ -566,72 +566,118 @@ func (a *App) renderRelatedRail(title string, items []model.MediaCard, padX, y, 
 	return y + 48 + cardH + 80
 }
 
-func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.DownloadGroup, padX, y, contentW, viewH float32) float32 {
+func (a *App) renderMovieDownloads(d *model.MediaDetail, padX, y, contentW, viewH float32) float32 {
 	accent := a.theme.Preset.Accent
-	title := grp.Title
-	if title == "" {
-		title = "لینک‌های دانلود و پخش"
+	groups := d.MovieGroups
+	if len(groups) == 0 {
+		return y
 	}
-	if y+28 > 0 && y < viewH {
-		winui.DrawText(title, winui.Rect{X: padX, Y: y, W: contentW, H: 24}, 15.5, 600, ColTextMuted, alignRightEdge(title), winui.VAlignCenter, false, true)
+	if a.detailMovieTab < 0 || a.detailMovieTab >= len(groups) {
+		a.detailMovieTab = 0
 	}
-	y += 34
 
+	// Clean RTL version tabs when multiple groups exist (e.g. دوبله فارسی | زیرنویس چسبیده)
+	if len(groups) > 1 {
+		const tabH = float32(34)
+		const tabGap = float32(8)
+		curRight := padX + contentW
+		firstInRow := true
+		for gIdx, grp := range groups {
+			lbl := grp.Title
+			if lbl == "" {
+				lbl = fmt.Sprintf("نسخه %d", gIdx+1)
+			}
+			tw := winui.MeasureTextWidth(lbl, 12.5, 600) + 28
+			if tw < 88 {
+				tw = 88
+			}
+			if tw > contentW {
+				tw = contentW
+			}
+			if !firstInRow && curRight-tw < padX {
+				y += tabH + 8
+				curRight = padX + contentW
+				firstInRow = true
+			}
+			tx := curRight - tw
+			if y+tabH > 0 && y < viewH {
+				tabID := fmt.Sprintf("dlmtab:%d", gIdx)
+				tabR := winui.Rect{X: tx, Y: y, W: tw, H: tabH}
+				a.drawPillButton(tabR, lbl, -1, 12.5, a.getHover(tabID), gIdx == a.detailMovieTab, accent)
+				idxCopy := gIdx
+				a.registerHit(tabID, tabR, true, func(_, _ float32) {
+					a.detailMovieTab = idxCopy
+				})
+			}
+			curRight = tx - tabGap
+			firstInRow = false
+		}
+		y += tabH + 14
+	} else if groups[0].Title != "" {
+		if y+24 > 0 && y < viewH {
+			winui.DrawText(groups[0].Title, winui.Rect{X: padX, Y: y, W: contentW, H: 22}, 14, 600, ColTextMuted, alignRightEdge(groups[0].Title), winui.VAlignCenter, false, true)
+		}
+		y += 30
+	}
+
+	grp := groups[a.detailMovieTab]
 	const (
-		minCardW = float32(280)
-		gap      = float32(14)
-		cardH    = float32(128)
+		rowH   = float32(52)
+		rowGap = float32(8)
 	)
-	cols := int((contentW + gap) / (minCardW + gap))
-	if cols < 1 {
-		cols = 1
-	} else if cols > 3 {
-		cols = 3
-	}
-	cardW := (contentW - float32(cols-1)*gap) / float32(cols)
-
 	for i, item := range grp.Items {
-		col := i % cols
-		row := i / cols
-		cx := padX + float32(col)*(cardW+gap)
-		cy := y + float32(row)*(cardH+gap)
-
-		if cy+cardH > 0 && cy < viewH {
-			cardR := winui.Rect{X: cx, Y: cy, W: cardW, H: cardH}
-			rowID := fmt.Sprintf("dlm:%d:%d", gIdx, i)
+		ry := y + float32(i)*(rowH+rowGap)
+		if ry+rowH > 0 && ry < viewH {
+			rowR := winui.Rect{X: padX, Y: ry, W: contentW, H: rowH}
+			rowID := fmt.Sprintf("dlm:%d:%d", a.detailMovieTab, i)
 			hov := a.getHover(rowID)
-			a.drawGradientCard(cardR, 14, hov, accent)
+			a.drawGlassPanel(rowR, 12, hov, accent)
 
+			// Left: compact Play pill + subtle Copy icon circle
+			copySz := float32(32)
+			playW := float32(88)
+			btnY := ry + (rowH-32)*0.5
+			playR := winui.Rect{X: rowR.X + 12, Y: btnY, W: playW, H: 32}
+			copyR := winui.Rect{X: playR.X + playW + 8, Y: btnY, W: copySz, H: copySz}
+
+			a.drawPillButton(playR, "تماشا", winui.IconPlay, 12, a.getHover(rowID+":pl"), true, accent)
+			cpHov := a.getHover(rowID + ":cp")
+			a.drawIconCircle(copyR, winui.IconCopy, 14, cpHov, lerpColor(ColTextMuted, ColText, cpHov), winui.RGBA(255, 255, 255, 0.06+0.08*cpHov))
+
+			// Right: Quality label, Middle: clean size / encoder tag
 			qText := item.Quality
 			if qText == "" {
 				qText = item.Label
 			}
-			winui.DrawText(qText, winui.Rect{X: cx + 20, Y: cy + 16, W: cardW - 40, H: 24}, 16, 700, ColText, winui.AlignLeading, winui.VAlignCenter, false, false)
-
-			sub := "پخش مستقیم کیفیت اصلی"
-			if hasMeta(item.Encoder) && hasMeta(item.Size) {
-				sub = "انکودر: " + item.Encoder + "  ·  " + item.Size
-			} else if hasMeta(item.Encoder) {
-				sub = "انکودر: " + item.Encoder
+			meta := ""
+			if hasMeta(item.Size) && hasMeta(item.Encoder) {
+				meta = item.Size + "  ·  " + item.Encoder
 			} else if hasMeta(item.Size) {
-				sub = "حجم: " + item.Size
+				meta = item.Size
+			} else if hasMeta(item.Encoder) {
+				meta = item.Encoder
 			}
-			winui.DrawText(sub, winui.Rect{X: cx + 20, Y: cy + 44, W: cardW - 40, H: 20}, 12.5, 400, ColTextMuted, alignRightEdge(sub), winui.VAlignCenter, false, true)
 
-			playW, copyW := float32(108), float32(112)
-			if avail := cardW - 48; avail < playW+copyW {
-				playW = avail * 0.48
-				copyW = avail * 0.52
+			leftUsed := copyR.X + copySz + 14
+			availW := (rowR.X + rowR.W - 16) - leftUsed
+			if meta != "" && availW > 220 {
+				metaW := winui.MeasureTextWidth(meta, 12, 500) + 12
+				if metaW > availW*0.42 {
+					metaW = availW * 0.42
+				}
+				winui.DrawText(meta, winui.Rect{X: leftUsed, Y: ry, W: metaW, H: rowH}, 12, 500, ColTextMuted, winui.AlignLeading, winui.VAlignCenter, false, true)
+				winui.DrawText(qText, winui.Rect{X: leftUsed + metaW + 10, Y: ry, W: availW - metaW - 10, H: rowH}, 14, 700, ColText, winui.AlignTrailing, winui.VAlignCenter, false, false)
+			} else {
+				winui.DrawText(qText, winui.Rect{X: leftUsed, Y: ry, W: availW, H: rowH}, 14, 700, ColText, winui.AlignTrailing, winui.VAlignCenter, false, false)
 			}
-			playR := winui.Rect{X: cx + 20, Y: cy + cardH - 48, W: playW, H: 34}
-			copyR := winui.Rect{X: cx + 20 + playW + 8, Y: cy + cardH - 48, W: copyW, H: 34}
-			a.drawPillButton(playR, "تماشا", winui.IconPlay, 12.5, a.getHover(rowID+":pl"), true, accent)
-			a.drawPillButton(copyR, "کپی لینک", winui.IconCopy, 12.5, a.getHover(rowID+":cp"), false, accent)
 
 			itemsSlice := grp.Items
 			idxCopy := i
 			urlCopy := item.URL
-			a.registerHit(rowID, cardR, false, nil)
+			// Register row click FIRST (plays directly), then copy icon LAST so copy intercepts cleanly
+			a.registerHit(rowID, rowR, true, func(_, _ float32) {
+				a.startPlayback(itemsSlice, idxCopy, d.Title)
+			})
 			a.registerHit(rowID+":pl", playR, true, func(_, _ float32) {
 				a.startPlayback(itemsSlice, idxCopy, d.Title)
 			})
@@ -642,8 +688,7 @@ func (a *App) renderMovieGroup(d *model.MediaDetail, gIdx int, grp model.Downloa
 		}
 	}
 
-	rows := (len(grp.Items) + cols - 1) / cols
-	return y + float32(rows)*(cardH+gap) + 14
+	return y + float32(len(grp.Items))*(rowH+rowGap) + 14
 }
 
 func (a *App) renderSeasonBlock(d *model.MediaDetail, sIdx int, padX, y, contentW, viewH float32) float32 {

@@ -141,13 +141,23 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        if (home.hero.isNotEmpty()) {
+            item(key = "hero") {
+                HeroBannerPager(
+                    heroes = home.hero,
+                    preset = preset,
+                    onOpenDetail = onOpenDetail,
+                    onQuickPlay = onQuickPlay,
+                )
+            }
+        }
+
         if (updateInfo != null && updateInfo.updateAvailable && !updateDismissed) {
             item(key = "update_banner") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(top = 6.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(ColSurface)
                         .border(1.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
@@ -193,17 +203,6 @@ fun HomeScreen(
                             .clickable(onClick = onDismissUpdate),
                     )
                 }
-            }
-        }
-
-        if (home.hero.isNotEmpty()) {
-            item(key = "hero") {
-                HeroBannerPager(
-                    heroes = home.hero,
-                    preset = preset,
-                    onOpenDetail = onOpenDetail,
-                    onQuickPlay = onQuickPlay,
-                )
             }
         }
 
@@ -265,10 +264,7 @@ private fun HeroBannerPager(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(248.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp)),
+            .height(300.dp),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -291,9 +287,11 @@ private fun HeroBannerPager(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.48f to Color(0x240A0A0E),
-                                1.0f to Color(0xD90A0A0E),
+                                0.0f to Color(0x550F0F0F),
+                                0.24f to Color.Transparent,
+                                0.52f to Color(0x360F0F0F),
+                                0.84f to Color(0xCC0F0F0F),
+                                1.0f to ColBg,
                             )
                         ),
                 )
@@ -301,49 +299,111 @@ private fun HeroBannerPager(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
                 ) {
+                    if (hasMeta(hero.rating) || hasMeta(hero.year)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasMeta(hero.rating)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(preset.accent.copy(alpha = 0.28f))
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "IMDb ${hero.rating}",
+                                        color = Color.White,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            if (hasMeta(hero.year)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0x28FFFFFF))
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = hero.year,
+                                        color = Color.White,
+                                        fontFamily = VazirmatnFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Text(
                         text = hero.title,
                         color = Color.White,
                         fontFamily = VazirmatnFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
+                        fontSize = 23.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AccentPillButton(
-                            label = "تماشا کنید",
-                            icon = Icons.Rounded.PlayArrow,
-                            primary = true,
-                            preset = preset,
-                            onClick = { onQuickPlay(hero.url, hero.title) },
-                        )
-                        AccentPillButton(
-                            label = "جزئیات بیشتر",
-                            icon = null,
-                            primary = false,
-                            preset = preset,
-                            onClick = { onOpenDetail(hero.url) },
-                        )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AccentPillButton(
+                                label = "تماشا کنید",
+                                icon = Icons.Rounded.PlayArrow,
+                                primary = true,
+                                preset = preset,
+                                onClick = { onQuickPlay(hero.url, hero.title) },
+                            )
+                            AccentPillButton(
+                                label = "جزئیات بیشتر",
+                                icon = null,
+                                primary = false,
+                                preset = preset,
+                                onClick = { onOpenDetail(hero.url) },
+                            )
+                        }
+                        if (heroes.size > 1) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                repeat(heroes.size) { i ->
+                                    val active = i == pagerState.currentPage
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = if (active) 20.dp else 6.dp, height = 6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) preset.accent else Color(0x55FFFFFF))
+                                            .clickable { scope.launch { pagerState.animateScrollToPage(i) } },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
         if (heroes.size > 1) {
-            // Compact vertical edge pills (< left Next / > right Prev in RTL layout)
-            val pillShape = RoundedCornerShape(10.dp)
+            // Refined circular glass edge buttons
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 10.dp)
-                    .size(width = 28.dp, height = 44.dp)
-                    .clip(pillShape)
-                    .background(Color(0xC812141C), pillShape)
-                    .border(1.dp, Color(0x40FFFFFF), pillShape)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x8A12141C), CircleShape)
+                    .border(1.dp, Color(0x36FFFFFF), CircleShape)
                     .clickable {
                         scope.launch {
                             val prev = (pagerState.currentPage - 1 + heroes.size) % heroes.size
@@ -359,10 +419,10 @@ private fun HeroBannerPager(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
-                    .size(width = 28.dp, height = 44.dp)
-                    .clip(pillShape)
-                    .background(Color(0xC812141C), pillShape)
-                    .border(1.dp, Color(0x40FFFFFF), pillShape)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x8A12141C), CircleShape)
+                    .border(1.dp, Color(0x36FFFFFF), CircleShape)
                     .clickable {
                         scope.launch {
                             val next = (pagerState.currentPage + 1) % heroes.size

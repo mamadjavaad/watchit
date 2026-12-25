@@ -52,6 +52,8 @@ type Snapshot struct {
 	ActiveSub    string
 	VideoWidth   int
 	VideoHeight  int
+	SourceWidth  int
+	SourceHeight int
 	BufferedFrac float32
 	ErrorMsg     string
 	GlowR        float32
@@ -190,10 +192,13 @@ func (p *Player) Snapshot() Snapshot {
 	p.mu.Lock()
 	var dur float64
 	var tracks, subTracks []Track
+	var srcW, srcH int
 	if p.info != nil {
 		dur = p.info.Duration
 		tracks = append([]Track(nil), p.info.AudioTracks...)
 		subTracks = append([]Track(nil), p.info.SubTracks...)
+		srcW = p.info.Width
+		srcH = p.info.Height
 	}
 	pos := p.position
 	subIdx := p.subIndex
@@ -222,6 +227,8 @@ func (p *Player) Snapshot() Snapshot {
 		ExtSubActive: extActive,
 		VideoWidth:   p.frameW,
 		VideoHeight:  p.frameH,
+		SourceWidth:  srcW,
+		SourceHeight: srcH,
 		ErrorMsg:     p.errorMsg,
 		GlowR:        p.glowR,
 		GlowG:        p.glowG,
