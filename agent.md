@@ -10,7 +10,7 @@ A complete technical map for any AI coding agent or developer adding features, f
 
 - **Repository:** `https://github.com/mamadjavaad/watchit.git` (default branch: `master`)
 - **Module:** `watchit` (Go `1.24`, **zero external dependencies** in root `go.mod` — Go stdlib only!)
-- **Compiled default version:** `v0.0.5-alpha` in `internal/updater/updater.go` (overridden in CI via `-ldflags "-X watchit/internal/updater.CurrentVersion=<tag>"`; Android `versionCode`/`versionName` live in `android/app/build.gradle.kts`).
+- **Compiled default version:** `v0.0.6-alpha` in `internal/updater/updater.go` (overridden in CI via `-ldflags "-X watchit/internal/updater.CurrentVersion=<tag>"`; Android `versionCode`/`versionName` live in `android/app/build.gradle.kts`).
 - **Two UI frontends sharing one Go core:**
   1. **Desktop UI (Windows & macOS):** Custom immediate-mode GPU canvas built in Go (`internal/app` + `internal/player`) backed by a CGo native renderer (`internal/winui`: Direct2D/DirectWrite on Windows, Cocoa/CoreGraphics/CoreText on macOS).
   2. **Android UI:** Native Jetpack Compose + Media3 ExoPlayer (`android/`) calling the shared Go core via a `gomobile`-compiled AAR (`mobilecore/` → `android/app/libs/watchitcore.aar`).
