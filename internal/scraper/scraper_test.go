@@ -2,9 +2,12 @@ package scraper
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
+	"watchit/internal/model"
 )
 
 func TestParseHome(t *testing.T) {
@@ -369,6 +372,148 @@ func TestParseFDLMovieAndSeriesDownloads(t *testing.T) {
 	}
 	if wm.Seasons[0].Groups[1].Kind != "hardsub" || wm.Seasons[0].Groups[1].Items[0].URL != "https://cdn.example.top/yA3f/Series/Watchmen/Watchmen.S01E01.1080p.Sub.mkv" {
 		t.Fatalf("unexpected watchmen sub group: %+v", wm.Seasons[0].Groups[1])
+	}
+	if wm.Seasons[0].Groups[0].Items[0].Quality != "1080p" {
+		t.Fatalf("expected bogus x264 stripped from Watchmen quality, got %q", wm.Seasons[0].Groups[0].Items[0].Quality)
+	}
+	if mv.MovieGroups[1].Items[0].Quality != "1080p WEB-DL" {
+		t.Fatalf("expected bogus x264 stripped from movie quality, got %q", mv.MovieGroups[1].Items[0].Quality)
+	}
+}
+
+func TestSanitizeQualityCodec(t *testing.T) {
+	cases := []struct {
+		q, spec, url, want string
+	}{
+		{"1080p", "x264", "https://cdn.example/Movie.1080p.mkv", "1080p"},
+		{"1080p", "WEB-DL · x264", "https://cdn.example/Movie.1080p.WEB-DL.mkv", "1080p WEB-DL"},
+		{"1080p", "WEB-DL · x264", "https://cdn.example/Movie.1080p.WEB-DL.x264.mkv", "1080p WEB-DL x264"},
+		{"1080p", "WEB-DL · x264", "https://cdn.example/Movie.1080p.WEB-DL.x265.10bit.mkv", "1080p WEB-DL x265 10bit"},
+		{"720p", "BluRay · x265", "https://cdn.example/Movie.720p.BluRay.x265.mkv", "720p BluRay x265"},
+	}
+	for _, tc := range cases {
+		if got := combineFDLQuality(tc.q, tc.spec, tc.url); got != tc.want {
+			t.Errorf("combineFDLQuality(%q, %q, %q) = %q, want %q", tc.q, tc.spec, tc.url, got, tc.want)
+		}
+	}
+}
+
+func TestArchivePairingAndIMDbArtwork(t *testing.T) {
+	// 1. Pairing Film2Media movie detail with embedded archive by IMDb ID (tt0111161)
+	c := NewClient()
+	f2mHTML := `<section id="post-intro">
+		<h1 class="entry-title">The Shawshank Redemption 1994</h1>
+		<a href="https://www.imdb.com/title/tt0111161/"><strong>9.3</strong></a>
+	</section>
+	<section id="downloads">
+		<div class="fdl">
+			<div class="fdl-tabs">
+				<button type="button" role="tab" class="fdl-tab" data-type="sub">زیرنویس چسبیده</button>
+			</div>
+			<div class="fdl-list" role="tabpanel" id="fdl-p-sub" aria-labelledby="fdl-t-sub">
+				<section class="fdl-q">
+					<h3 class="fdl-qname"><span>1080p</span></h3>
+					<div class="fdl-row">
+						<div class="fdl-spec">BluRay · x264</div>
+						<div class="fdl-size">2.5 GB</div>
+						<a href="https://cdn.example.top/Shawshank.1080p.mkv">دانلود</a>
+					</div>
+				</section>
+			</div>
+		</div>
+	</section>`
+
+	det := c.ParseDetail("https://www.myf2mi.top/100/shawshank/", f2mHTML)
+	if det.IMDbID != "tt0111161" {
+		t.Fatalf("expected IMDbID tt0111161, got %q", det.IMDbID)
+	}
+	if len(det.MovieGroups) != 1 || len(det.MovieGroups[0].Items) != 1 {
+		t.Fatalf("expected 1 group with 1 item before merge, got %+v", det.MovieGroups)
+	}
+
+	// Simulate FetchDetail pairing
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/100/shawshank/":
+			_, _ = w.Write([]byte(f2mHTML))
+		case "/poster/medium/tt0111161/img":
+			w.WriteHeader(http.StatusOK)
+		case "/background/medium/tt0111161/img":
+			w.WriteHeader(http.StatusNotFound)
+		case "/suggestion/t/tt0111161.json":
+			_, _ = w.Write([]byte(`{"d":[{"id":"tt0111161","i":{"imageUrl":"https://m.media-amazon.com/images/test.jpg"}}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	origMeta, origSug := metahubBaseDefault, imdbSugBaseDefault
+	metahubBaseDefault = srv.URL
+	imdbSugBaseDefault = srv.URL
+	defer func() {
+		metahubBaseDefault = origMeta
+		imdbSugBaseDefault = origSug
+	}()
+
+	c.baseURL = srv.URL
+	c.fallbackBases = []string{srv.URL}
+	c.dynamicURL = ""
+	c.recordKnownHost(srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	paired, err := c.FetchDetail(ctx, srv.URL+"/100/shawshank/")
+	if err != nil {
+		t.Fatalf("FetchDetail paired failed: %v", err)
+	}
+	// Should now have both hardsub (with extra archive qualities like x265/720p/480p) AND dubbed group from archive
+	if len(paired.MovieGroups) < 2 {
+		t.Fatalf("expected >=2 groups after archive pairing (hardsub + dubbed), got %d", len(paired.MovieGroups))
+	}
+	if len(paired.MovieGroups[0].Items) < 3 {
+		t.Fatalf("expected extra archive qualities merged into hardsub group, got %d items", len(paired.MovieGroups[0].Items))
+	}
+
+	// 2. Archive-only detail page via archive://tt0111161
+	archDet, err := c.FetchDetail(ctx, "archive://tt0111161")
+	if err != nil {
+		t.Fatalf("FetchDetail archive:// failed: %v", err)
+	}
+	if archDet.Title != "The Shawshank Redemption" || archDet.Year != "1994" || archDet.Rating != "9.3" {
+		t.Fatalf("unexpected archive detail meta: %+v", archDet)
+	}
+	if archDet.Plot != "" {
+		t.Fatalf("expected empty plot for archive-only item, got %q", archDet.Plot)
+	}
+	if archDet.PosterURL != srv.URL+"/poster/medium/tt0111161/img" {
+		t.Fatalf("expected metahub poster URL, got %q", archDet.PosterURL)
+	}
+	if archDet.BannerURL != "https://m.media-amazon.com/images/test.jpg" {
+		t.Fatalf("expected IMDb fallback banner URL when metahub background 404s, got %q", archDet.BannerURL)
+	}
+	if len(archDet.MovieGroups) < 2 {
+		t.Fatalf("expected archive movie groups, got %d", len(archDet.MovieGroups))
+	}
+
+	// 3. Dual-source search deduplication & archive-only results
+	f2mSearch := []model.SearchItem{
+		{Title: "The Shawshank Redemption", Year: "1994", URL: "https://www.myf2mi.top/100/tt0111161/"},
+	}
+	merged := mergeSearchWithArchive(f2mSearch, "shawshank")
+	if len(merged) == 0 || merged[0].URL != "https://www.myf2mi.top/100/tt0111161/" {
+		t.Fatalf("expected Film2Media result first, got %+v", merged)
+	}
+	for _, it := range merged[1:] {
+		if it.URL == "archive://tt0111161" {
+			t.Fatalf("expected tt0111161 deduplicated against Film2Media result")
+		}
+	}
+
+	archOnly := mergeSearchWithArchive(nil, "shawshank")
+	if len(archOnly) == 0 || archOnly[0].URL != "archive://tt0111161" || archOnly[0].PosterURL == "" {
+		t.Fatalf("expected archive-only search item with IMDb poster, got %+v", archOnly)
 	}
 }
 

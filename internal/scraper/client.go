@@ -168,7 +168,7 @@ func (c *Client) ResolvePageURL(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") || strings.HasPrefix(strings.ToLower(raw), "archive://") {
 		return raw
 	}
 	if strings.HasPrefix(raw, "//") {

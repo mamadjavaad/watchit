@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"watchit/internal/archive"
 	"watchit/internal/model"
 )
 
@@ -40,9 +41,15 @@ var (
 	reOpenButton     = regexp.MustCompile(`(?is)<button\b[^>]*>`)
 )
 
-// FetchDetail fetches and extracts banner, plot, metadata, and #downloads from a movie/series page.
+// FetchDetail fetches and extracts banner, plot, metadata, and #downloads from a movie/series page,
+// pairing with the embedded secondary archive by IMDb ID (or serving directly for archive:// URLs).
 func (c *Client) FetchDetail(ctx context.Context, pageURL string) (*model.MediaDetail, error) {
+	if archive.IsArchiveURL(pageURL) {
+		return c.fetchArchiveDetail(ctx, pageURL)
+	}
+
 	resolved := c.ResolvePageURL(pageURL)
+	var detail *model.MediaDetail
 	if u, err := url.Parse(resolved); err == nil && (u.Host == "" || c.isKnownSiteHost(u.Host)) {
 		reqURI := u.RequestURI()
 		if reqURI == "" {
@@ -55,14 +62,30 @@ func (c *Client) FetchDetail(ctx context.Context, pageURL string) (*model.MediaD
 		if fErr != nil {
 			return nil, fErr
 		}
-		return c.ParseDetail(usedURL, string(body)), nil
+		detail = c.ParseDetail(usedURL, string(body))
+	} else {
+		body, _, err := c.FetchBytes(ctx, resolved, 5*time.Minute, "")
+		if err != nil {
+			return nil, err
+		}
+		detail = c.ParseDetail(resolved, string(body))
 	}
 
-	body, _, err := c.FetchBytes(ctx, resolved, 5*time.Minute, "")
-	if err != nil {
-		return nil, err
+	if detail != nil && detail.IMDbID != "" {
+		if ent := archive.Lookup(detail.IMDbID); ent != nil {
+			mergeArchiveIntoDetail(detail, ent)
+		}
+		if detail.BannerURL == "" || detail.PosterURL == "" {
+			p, b := c.FetchIMDbArtwork(ctx, detail.IMDbID)
+			if detail.PosterURL == "" {
+				detail.PosterURL = p
+			}
+			if detail.BannerURL == "" {
+				detail.BannerURL = b
+			}
+		}
 	}
-	return c.ParseDetail(resolved, string(body)), nil
+	return detail, nil
 }
 
 // ParseDetail parses a movie or series page HTML into a MediaDetail struct.
@@ -504,7 +527,7 @@ func (c *Client) extractEpisodeItems(liHTML, quality, encoder, kind string) []mo
 		}
 		seen[href] = struct{}{}
 
-		q := strings.TrimSpace(quality)
+		q := sanitizeQualityCodec(strings.TrimSpace(quality), href)
 		if q == "" {
 			q = model.DetectQualityLabel(rawLabel, href)
 		}
@@ -574,6 +597,7 @@ func (c *Client) parseDownloadLists(scope string) []model.DownloadGroup {
 
 			mediaURL := extractMovieDirectURL(liHTML)
 			if mediaURL != "" {
+				quality = sanitizeQualityCodec(quality, mediaURL)
 				label := quality
 				if label == "" {
 					label = filenameFromURL(mediaURL)
@@ -955,20 +979,76 @@ func formatFDLSizeMB(mb int) string {
 	return fmt.Sprintf("%d MB", mb)
 }
 
-func combineFDLQuality(q, spec string) string {
+func urlHasX264(mediaURL string) bool {
+	low := strings.ToLower(mediaURL)
+	return strings.Contains(low, "x264") || strings.Contains(low, "h264") || strings.Contains(low, "h.264") || strings.Contains(low, ".avc.") || strings.Contains(low, "_avc_")
+}
+
+func urlHasX265(mediaURL string) bool {
+	low := strings.ToLower(mediaURL)
+	return strings.Contains(low, "x265") || strings.Contains(low, "hevc") || strings.Contains(low, "h265") || strings.Contains(low, "h.265")
+}
+
+func urlHas10Bit(mediaURL string) bool {
+	low := strings.ToLower(mediaURL)
+	return strings.Contains(low, "10bit") || strings.Contains(low, "10-bit")
+}
+
+// sanitizeQualityCodec strips bogus "x264" tokens injected by Film2Media's default .fdl spec
+// whenever the actual media URL does not indicate x264/H.264, and reflects x265/10bit if present in the URL.
+func sanitizeQualityCodec(qual, mediaURL string) string {
+	qual = strings.TrimSpace(strings.ReplaceAll(qual, "·", " "))
+	if qual == "" {
+		return ""
+	}
+	has264 := urlHasX264(mediaURL)
+	has265 := urlHasX265(mediaURL)
+	has10 := urlHas10Bit(mediaURL)
+
+	fields := strings.Fields(qual)
+	kept := make([]string, 0, len(fields))
+	already265 := false
+	already10 := false
+	for _, tok := range fields {
+		low := strings.ToLower(tok)
+		if low == "x264" || low == "h264" || low == "h.264" {
+			if !has264 || has265 {
+				continue
+			}
+		}
+		if low == "x265" || low == "hevc" || low == "h265" || low == "h.265" {
+			already265 = true
+		}
+		if low == "10bit" || low == "10-bit" {
+			already10 = true
+		}
+		kept = append(kept, tok)
+	}
+	if has265 && !already265 {
+		kept = append(kept, "x265")
+	}
+	if has10 && !already10 {
+		kept = append(kept, "10bit")
+	}
+	return strings.Join(kept, " ")
+}
+
+func combineFDLQuality(q, spec, mediaURL string) string {
 	q = strings.TrimSpace(q)
 	spec = strings.TrimSpace(strings.ReplaceAll(spec, "·", " "))
 	spec = strings.Join(strings.Fields(spec), " ")
-	if q == "" {
-		return spec
+	var combined string
+	switch {
+	case q == "":
+		combined = spec
+	case spec == "":
+		combined = q
+	case strings.Contains(strings.ToLower(spec), strings.ToLower(q)):
+		combined = spec
+	default:
+		combined = q + " " + spec
 	}
-	if spec == "" {
-		return q
-	}
-	if strings.Contains(strings.ToLower(spec), strings.ToLower(q)) {
-		return spec
-	}
-	return q + " " + spec
+	return sanitizeQualityCodec(combined, mediaURL)
 }
 
 func parseJSONInt(raw json.RawMessage) int {
@@ -1140,7 +1220,6 @@ func (c *Client) parseFDLSeriesDownloads(fdlBlock string) []model.SeasonBlock {
 
 			seenURL := make(map[string]struct{})
 			for _, qd := range quals {
-				qualLabel := combineFDLQuality(qd.Q, qd.Spec)
 				for _, ep := range qd.Eps {
 					// Tuple format: [from, to, label, MB, minutes, server, path, fileId]
 					if len(ep) < 7 {
@@ -1173,7 +1252,7 @@ func (c *Client) parseFDLSeriesDownloads(fdlBlock string) []model.SeasonBlock {
 						}
 					}
 
-					q := qualLabel
+					q := combineFDLQuality(qd.Q, qd.Spec, fullURL)
 					if q == "" {
 						q = model.DetectQualityLabel(lbl, fullURL)
 					}
@@ -1324,7 +1403,7 @@ func (c *Client) parseFDLMovieDownloads(fdlBlock string) []model.DownloadGroup {
 					if sizeDiv := extractDivByClass(rowHTML, "fdl-size"); sizeDiv != "" {
 						sizeText = cleanText(sizeDiv)
 					}
-					qual := combineFDLQuality(qName, spec)
+					qual := combineFDLQuality(qName, spec, mediaURL)
 					if qual == "" {
 						qual = model.DetectQualityLabel(qName, spec, mediaURL)
 					}

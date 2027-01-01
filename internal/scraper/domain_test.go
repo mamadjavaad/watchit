@@ -79,7 +79,7 @@ func TestFailoverPrimaryToFallbackDomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search failed: %v", err)
 	}
-	if len(results) != 1 || results[0].Title != "The Batman" {
+	if len(results) == 0 || results[0].Title != "The Batman" {
 		t.Fatalf("unexpected search results: %+v", results)
 	}
 	if primaryHits.Load() != 1 {

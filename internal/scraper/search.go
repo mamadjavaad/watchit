@@ -45,7 +45,8 @@ type rawSearchHit struct {
 	IsHardsub bool       `json:"is_hardsub"`
 }
 
-// Search queries /quick-search?q=<query>&sort=modified_at%3Adesc and parses the JSON results.
+// Search queries /quick-search?q=<query>&sort=modified_at%3Adesc and merges unique results
+// from the embedded secondary archive (using IMDb posters for archive-only items).
 func (c *Client) Search(ctx context.Context, query string) ([]model.SearchItem, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -54,9 +55,19 @@ func (c *Client) Search(ctx context.Context, query string) ([]model.SearchItem, 
 	pathAndQuery := fmt.Sprintf("/quick-search?q=%s&sort=modified_at%%3Adesc", url.QueryEscape(query))
 	body, _, err := c.fetchSiteWithFailover(ctx, pathAndQuery, 2*time.Minute, "application/json, text/plain, */*", isValidSearchJSON)
 	if err != nil {
+		if archOnly := mergeSearchWithArchive(nil, query); len(archOnly) > 0 {
+			return archOnly, nil
+		}
 		return nil, err
 	}
-	return c.ParseSearchJSON(body)
+	f2mItems, parseErr := c.ParseSearchJSON(body)
+	if parseErr != nil {
+		if archOnly := mergeSearchWithArchive(nil, query); len(archOnly) > 0 {
+			return archOnly, nil
+		}
+		return nil, parseErr
+	}
+	return mergeSearchWithArchive(f2mItems, query), nil
 }
 
 func isValidSearchJSON(data []byte) bool {
